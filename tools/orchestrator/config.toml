@@ -385,12 +385,12 @@ audit = [
   "--permission-mode", "dontAsk", "--permission-prompts", "none", "--tools", "",
   "--no-session-persistence", "--output-format", "json", "--max-budget-usd", "{max_budget_usd}",
 ]
-# optional: the skeleton stage's author (reads anywhere the guard allows, writes its documents,
-# runs the read-only skeleton check)
+# optional: the skeleton stage's author (reads anywhere the guard allows, the inventory too, writes
+# its documents, runs the read-only skeleton and inventory checks)
 architect = [
   "claude", "-p", "--settings", "{settings}", "--setting-sources", "",
   "--strict-mcp-config", "--permission-mode", "dontAsk", "--permission-prompts", "none",
-  "--allowedTools", "Read,Glob,Grep,Edit,Write,Bash(uv run python -m tools.orchestrator skeleton-check *)",
+  "--allowedTools", "Read,Glob,Grep,Edit,Write,Bash(uv run python -m tools.orchestrator skeleton-check *),Bash(uv run python -m tools.orchestrator inventory-check *)",
   "--no-session-persistence", "--output-format", "json", "--max-budget-usd", "{max_budget_usd}",
 ]
 

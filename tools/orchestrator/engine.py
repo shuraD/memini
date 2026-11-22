@@ -92,6 +92,20 @@ def _rule(tool: str, abs_path: Path, is_dir: bool) -> str:
     return f"{tool}(/{abs_path}{'/**' if is_dir else ''})"
 
 
+def _read_rules(path: Path, is_dir: bool, keep: Sequence[Path]) -> list[str]:
+    """Return the Read deny rules of a private path, leaving out the readable ``keep`` in it.
+
+    A private directory that holds a readable one is denied child by child (the guard hook
+    still refuses a child created later).
+    """
+    if path in keep:
+        return []
+    inside = [k for k in keep if path in k.parents]
+    if not is_dir or not inside or not path.is_dir():
+        return [_rule("Read", path, is_dir)]
+    return [r for c in sorted(path.iterdir()) for r in _read_rules(c, c.is_dir(), inside)]
+
+
 def private_paths(cfg: Config) -> list[tuple[Path, bool]]:
     """Return the paths no agent may read or write: hold-out, state, queues, inbox."""
     stage_queues = [(s.queue, False) for s in cfg.stages]
@@ -133,18 +147,20 @@ def settings(
     protected: Sequence[str] | None = None,
     deny_read: Sequence[Path] = (),
     bash_roots: Sequence[Path] = (),
+    allow_read: Sequence[Path] = (),
 ) -> dict[str, Any]:
     """Return the Claude settings for one step: deny rules plus the guard hook.
 
     ``deny_read`` adds private directories for this step (the QA agent's reference repos);
     ``bash_roots`` are directories outside the worktree that Bash arguments may name (the
-    coder's reference repository, read with git only).
+    coder's reference repository, read with git only); ``allow_read`` are directories inside a
+    private one that this step may read (never write).
     """
     protected = list(protected if protected is not None else (*cfg.protected, *cfg.guard_protected))
     private = [*private_paths(cfg), *((p, True) for p in deny_read)]
     deny = []
     for path, is_dir in private:
-        deny += [_rule("Read", path, is_dir), _rule("Edit", path, is_dir)]
+        deny += [*_read_rules(path, is_dir, allow_read), _rule("Edit", path, is_dir)]
     for entry in protected:
         if entry.startswith("**/"):
             deny.append(f"Edit(/{worktree}/{entry})")
@@ -156,6 +172,7 @@ def settings(
         "protected": protected,
         "deny_read": [str(p) for p, _ in private],
         "bash_roots": [str(p) for p in bash_roots],
+        "allow_read": [str(p) for p in allow_read],
     }
     guard_config.parent.mkdir(parents=True, exist_ok=True)
     guard_config.write_text(json.dumps(guard, indent=2), encoding="utf-8")

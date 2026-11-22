@@ -22,6 +22,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import os
 import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -31,6 +32,7 @@ from tools.orchestrator import (
     engine,
     enqueue,
     gitops,
+    inventory,
     moves,
     planner,
     skeleton,
@@ -142,6 +144,8 @@ def _run(cfg: Config, scope: str, cards: Sequence[str], feedback: str) -> list[s
     n = len(list(run_dir.glob("*-settings.json"))) + 1
     docs = {k: sk.doc(k, scope) for k in sk.documents}
     sk.dir.mkdir(parents=True, exist_ok=True)
+    inventory.ensure(cfg, os.environ)  # the architect cites what the environment provides
+    full, summary = inventory.paths(cfg)
     settings_path = run_dir / f"{n:02d}-settings.json"
     settings = engine.settings(
         cfg,
@@ -151,11 +155,14 @@ def _run(cfg: Config, scope: str, cards: Sequence[str], feedback: str) -> list[s
         protected=[],
         deny_read=sk.deny_read,
         bash_roots=[cfg.repo],
+        allow_read=[full.parent],
     )
     settings_path.write_text(engine.json_text(settings), encoding="utf-8")
     argv_check = ["uv", "run", "python", "-m", "tools.orchestrator", "skeleton-check", scope]
     argv_check += ["--doc", str(docs[KIND]), "--repo"]
     argv_check += ["--cards", ",".join(cards)] if cards else []
+    argv_names = ["uv", "run", "python", "-m", "tools.orchestrator", "inventory-check"]
+    argv_names += ["--names-from", str(docs[KIND])]
     prompt = engine.render(
         cfg,
         "architect_skeleton",
@@ -168,10 +175,13 @@ def _run(cfg: Config, scope: str, cards: Sequence[str], feedback: str) -> list[s
         old_code=str(sk.old_code or "none"),
         repo=str(cfg.repo),
         kpi=kpi(cfg),
+        inventory=str(full),
+        inventory_summary=str(summary),
         documents="\n".join(f"- {p}" for p in docs.values()),
         feedback=feedback,
         check_command=" ".join(argv_check)
         + "  (before the stubs exist, a planned file or function reported as missing is expected)",
+        names_command=" ".join(argv_names),
         **{f"doc_{k}": str(p) for k, p in docs.items()},
     )
     run_cfg = dataclasses.replace(cfg, max_budget_usd=sk.budget_usd or cfg.max_budget_usd)

@@ -47,7 +47,12 @@ def _resolve(raw: str, cwd: str) -> Path:
 
 
 def _private(path: Path, cfg: dict[str, Any]) -> bool:
-    """Return True when ``path`` is inside a private path or contains one (``../..``)."""
+    """Return True when ``path`` is inside a private path or contains one (``../..``).
+
+    A path inside one of ``allow_read`` (a readable folder inside a private one) is not private.
+    """
+    if any(_within(path, Path(raw).resolve()) for raw in cfg.get("allow_read", [])):
+        return False
     for raw in cfg["deny_read"]:
         private = Path(raw).resolve()
         if _within(path, private) or _within(private, path):
