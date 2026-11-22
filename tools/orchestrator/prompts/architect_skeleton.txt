@@ -78,7 +78,8 @@ The library usage review: $doc_libraries
 
 The reuse review: $doc_reuse
 - The review runs in up to three passes; each pass works on the rows as they stand after the previous one, and the review stops early when a pass finds nothing. The target is fewer, simpler functions.
-  1. Reuse first: for every planned function, check whether a function already on the main branch, or another row, already does the work; when one does, use it and drop the planned function.
+  1. Reuse first, by functionality, step by step down each flow. Start at the top caller. For each next action on its path, in order: write its functionality in one line (what it does, what it takes, what it returns, which data it reads or writes); search for a functionality that is the same or nearly the same among the work units already merged on this path, the functions on the main branch (read their bodies and docstrings, not only their names), the rows already in the skeleton, the libraries and the data store; the same: call it; nearly the same: extend it for this case (a parameter, a config value) and say what the extension is; nothing close: only then plan a new function.
+- Every row's Note starts with its functionality line and its verdict: REUSE <row id or file:function>, EXTEND <row id or file:function>: <the extension>, or NEW: <what was searched and not found>.
   2. Merge: functions that do the same work, or differ only by data, become one function plus config.
   3. Re-read: read the final rows as a reviewer who did not write them, and list the duplicates still present.
 - Each finding names its pass.
