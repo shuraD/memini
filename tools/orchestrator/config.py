@@ -120,6 +120,33 @@ class Skeleton:
 
 
 @dataclass(frozen=True)
+class Store:
+    """One data store the inventory asks (``[inventory.stores.<name>]``)."""
+
+    name: str
+    uri_env: str
+    connect: str  # <module>:<callable> of its installed driver, called (uri, auth=(user, password))
+    run: str  # the connection's method that runs one query
+    queries: tuple[str, ...] = ()
+    user_env: str = ""
+    password_env: str = ""
+    options: Mapping[str, Any] = dataclasses.field(default_factory=dict)  # keywords of connect
+
+
+@dataclass(frozen=True)
+class Inventory:
+    """The capability inventory's settings (``[inventory]``)."""
+
+    src_dirs: tuple[str, ...] = ()  # the repository's source roots (an import name starts there)
+    sources: tuple[str, ...] = ()  # the files that declare the environment (staleness, presence)
+    stores: tuple[Store, ...] = ()
+    notes_file: Path | None = None
+    local_hosts: tuple[str, ...] = ()
+    command_calls: tuple[str, ...] = ()  # a call registering a sub-command: <x>.<name>("cmd")
+    command_decorators: tuple[str, ...] = ()  # a decorator registering a command function
+
+
+@dataclass(frozen=True)
 class Config:
     """Every setting the orchestrator uses (see ``config.toml`` for their meaning)."""
 
@@ -202,6 +229,7 @@ class Config:
     cards_dir: Path = Path()
     version_file: Path = Path()
     skeleton: Skeleton = Skeleton()
+    inventory: Inventory = Inventory()
     # the plan stage refuses a module plan whose dependency chain needs more waves than this
     plan_max_waves: int = 4
 
@@ -447,6 +475,37 @@ def _skeleton(
     return out
 
 
+def _inventory(repo: Path, raw: Mapping[str, Any]) -> Inventory:
+    """Return the ``[inventory]`` settings."""
+    stores = []
+    for name, st in raw.get("stores", {}).items():
+        if not all(st.get(k) for k in ("uri_env", "connect", "run")):
+            msg = f"[inventory.stores.{name}] needs uri_env, connect and run"
+            raise ConfigError(msg)
+        stores.append(
+            Store(
+                name=str(name),
+                uri_env=str(st["uri_env"]),
+                connect=str(st["connect"]),
+                run=str(st["run"]),
+                queries=_strs(st, "queries"),
+                user_env=str(st.get("user_env", "")),
+                password_env=str(st.get("password_env", "")),
+                options=dict(st.get("options", {})),
+            )
+        )
+    notes = raw.get("notes_file")
+    return Inventory(
+        src_dirs=_strs(raw, "src_dirs"),
+        sources=_strs(raw, "sources"),
+        stores=tuple(stores),
+        notes_file=_path(repo, str(notes)) if notes else None,
+        local_hosts=_strs(raw, "local_hosts"),
+        command_calls=_strs(raw, "command_calls"),
+        command_decorators=_strs(raw, "command_decorators"),
+    )
+
+
 def load_config(
     repo: Path,
     *,
@@ -585,6 +644,7 @@ def load_config(
         cards_dir=cards_dir,
         version_file=version_file,
         skeleton=_skeleton(repo, raw.get("skeleton", {}), version_file, roles),
+        inventory=_inventory(repo, raw.get("inventory", {})),
         identity_name=ident_name,
         identity_email=ident_email,
         flags_file=str(flags.get("file", "")),

@@ -230,6 +230,35 @@ kpi_heading = "Size KPI"
 budget_usd = "30"             # the draft run's budget; empty = max_budget_usd
 timeout_s = 5400              # the draft run's time limit; 0 = engine_timeout_s
 
+# The capability inventory (`inventory`, `inventory-check`; owner 2026-11-22): what the project's
+# environment, the standard library and the data stores provide, written to
+# <state_dir>/inventory/capabilities.json and SUMMARY.md. Library code is read with ast, never run.
+[inventory]
+src_dirs = ["src"]                      # the repository's source roots
+sources = ["uv.lock", "pyproject.toml"] # they declare the environment: a newer one rebuilds it
+# syntax features per store version that introspection cannot list (kept by hand)
+notes_file = "config/store-notes.md"
+local_hosts = ["localhost", "127.0.0.1", "::1"]  # a store is asked only on this machine (rule 7)
+# how a sub-command is registered in the code: <x>.add_parser("name"), @<x>.command("name")
+command_calls = ["add_parser"]
+command_decorators = ["command", "group"]
+
+# A store is asked only when its uri_env is set; one it cannot reach is recorded, never fatal.
+[inventory.stores.neo4j]
+uri_env = "NEO4J_URI"
+user_env = "NEO4J_USER"
+password_env = "NEO4J_PASSWORD"
+connect = "neo4j:GraphDatabase.driver"
+run = "execute_query"
+options = { max_transaction_retry_time = 0 }  # a store that is down fails at once, no retries
+queries = [
+  "SHOW PROCEDURES YIELD name, signature, description",
+  "SHOW FUNCTIONS YIELD name, signature, description",
+  "SHOW INDEXES YIELD *",
+  "SHOW CONSTRAINTS YIELD *",
+  "CALL dbms.components()",
+]
+
 # import name of a declared dependency when it differs from the distribution name
 [dependency_modules]
 pyyaml = "yaml"

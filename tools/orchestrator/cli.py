@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -24,6 +25,7 @@ from tools.orchestrator import (
     enqueue,
     gates,
     gitops,
+    inventory,
     metrics,
     moves,
     pipeline,
@@ -430,6 +432,35 @@ def _cmd_skeleton_check(cfg: config.Config, args: argparse.Namespace) -> int:
         differs = skeleton.compare(rows, skeletonstage.source(cfg.repo, "HEAD"))
         print("\n".join([f"code at HEAD of {cfg.repo} ({len(differs)}):", *differs]))
     return 0 if report.ok and not differs else 1
+
+
+def _cmd_inventory(cfg: config.Config, args: argparse.Namespace) -> int:
+    del args
+    full, summary = inventory.build(cfg, os.environ)
+    inv = inventory.load(cfg) or {}
+    stores = ", ".join(f"{k}: {v['state']}" for k, v in inv.get("stores", {}).items())
+    print(f"inventory: {len(inv.get('distributions', {}))} distributions; stores: {stores or '-'}")
+    print(f"written: {full}\nsummary: {summary}")
+    return 0
+
+
+def _cmd_inventory_check(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Print every name the sources use (and --names-from cites) that the inventory lacks."""
+    inv = inventory.load(cfg)
+    if inv is None:
+        msg = f"no inventory at {inventory.paths(cfg)[0]}: run inventory first"
+        raise ValueError(msg)
+    idx = inventory.index(cfg, inv)
+    missing = [
+        f"{n} ({w})" for n, w in inventory.used(cfg).items() if not inventory.resolves(idx, n)
+    ]
+    if args.names_from:
+        text = args.names_from.read_text(encoding="utf-8")
+        missing += [
+            f"{n} ({args.names_from})" for n in inventory.missing_names(cfg, inv, idx, text)
+        ]
+    print("\n".join([f"not in the inventory ({len(missing)}):", *missing]))
+    return 1 if missing else 0
 
 
 def _cmd_skeleton_draft(cfg: config.Config, args: argparse.Namespace) -> int:
@@ -978,6 +1009,9 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     sk.add_argument("--doc", type=Path, help="the skeleton document (default: next to VERSIONS.md)")
     sk.add_argument("--repo", action="store_true", help="also compare with the code at HEAD")
     sk.add_argument("--cards", default="", help="a feature: its card ids, comma separated")
+    add("inventory", "write the capability inventory: packages, standard library, data stores")
+    ic = add("inventory-check", "every name the sources use must be in the capability inventory")
+    ic.add_argument("--names-from", type=Path, help="also the names a document cites")
     sd = add("skeleton-draft", "ask the author role for the skeleton documents of a scope")
     sd.add_argument("scope", help="a version section of the Version file, or a feature's name")
     sd.add_argument("--cards", default="", help="a feature: its card ids, comma separated")
@@ -1040,6 +1074,8 @@ _COMMANDS = {
     "doc-fix": _cmd_doc_fix,
     "doc-drift": _cmd_doc_drift,
     "skeleton-check": _cmd_skeleton_check,
+    "inventory": _cmd_inventory,
+    "inventory-check": _cmd_inventory_check,
     "skeleton-draft": _cmd_skeleton_draft,
     "skeleton-review": _cmd_skeleton_draft,
     "skeleton-approve": _cmd_skeleton_approve,
