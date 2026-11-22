@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -466,6 +466,53 @@ def _cmd_inventory_check(cfg: config.Config, args: argparse.Namespace) -> int:
     return 1 if missing else 0
 
 
+def _log_rows(path: Path, offset: int) -> tuple[list[dict[str, Any]], int]:
+    """Return the complete ops-ledger rows after byte ``offset`` and the offset after them."""
+    if not path.is_file():
+        return [], offset
+    with path.open("rb") as fh:
+        fh.seek(offset)
+        data = fh.read()
+    end = data.rfind(b"\n") + 1
+    rows = []
+    for line in data[:end].decode("utf-8", "replace").splitlines():
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            continue  # a broken line is skipped, never fatal for a status view
+    return rows, offset + end
+
+
+def _log_line(row: Mapping[str, Any], width: int) -> str:
+    """Return one ops-ledger row as ``HH:MM <target> <action>: <reason>`` cut to ``width``."""
+    try:
+        at = datetime.fromisoformat(str(row["at"])).astimezone().strftime("%H:%M")
+    except (KeyError, ValueError):
+        at = "--:--"
+    text = f"{at} {row.get('target', '-')} {row.get('action', '-')}: {row.get('reason', '')}"
+    return text[:width]
+
+
+def _cmd_log(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Print the last ops-ledger rows one line each (local time); -f keeps printing new ones."""
+    path = cfg.state_dir / state.OPS_LEDGER
+    width = shutil.get_terminal_size().columns
+    rows, offset = _log_rows(path, 0)
+    keep = [r for r in rows if not args.task or r.get("target") == args.task]
+    for r in keep[-args.n :] if args.n > 0 else ():
+        print(_log_line(r, width))
+    try:
+        while args.follow:
+            time.sleep(2)
+            rows, offset = _log_rows(path, offset)
+            for r in rows:
+                if not args.task or r.get("target") == args.task:
+                    print(_log_line(r, width), flush=True)
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
 def _cmd_skeleton_draft(cfg: config.Config, args: argparse.Namespace) -> int:
     """Ask the author role for the skeleton documents of a scope, or send it review comments."""
     review = args.cmd == "skeleton-review"
@@ -534,6 +581,8 @@ def flow_steps(cfg: config.Config) -> list[tuple[str, list[tuple[str, bool]]]]:
                 move(sk.author, skeletonstage.KIND),
                 prompt("architect_skeleton"),
                 agent,
+                command("inventory"),
+                command("inventory-check"),
             ],
         ),
         (
@@ -1012,6 +1061,10 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     sk.add_argument("--doc", type=Path, help="the skeleton document (default: next to VERSIONS.md)")
     sk.add_argument("--repo", action="store_true", help="also compare with the code at HEAD")
     sk.add_argument("--cards", default="", help="a feature: its card ids, comma separated")
+    lg = add("log", "print the ops-ledger rows, one line each in local time")
+    lg.add_argument("-n", type=int, default=20, help="how many of the last rows (default 20)")
+    lg.add_argument("--task", help="only the rows of this task id")
+    lg.add_argument("-f", dest="follow", action="store_true", help="keep printing new rows")
     add("inventory", "write the capability inventory: packages, standard library, data stores")
     ic = add("inventory-check", "every name the sources use must be in the capability inventory")
     ic.add_argument("--names-from", type=Path, help="also the names a document cites")
@@ -1077,6 +1130,7 @@ _COMMANDS = {
     "doc-fix": _cmd_doc_fix,
     "doc-drift": _cmd_doc_drift,
     "skeleton-check": _cmd_skeleton_check,
+    "log": _cmd_log,
     "inventory": _cmd_inventory,
     "inventory-check": _cmd_inventory_check,
     "skeleton-draft": _cmd_skeleton_draft,

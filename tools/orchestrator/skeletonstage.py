@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -227,14 +228,36 @@ def _run(cfg: Config, scope: str, cards: Sequence[str], feedback: str) -> list[s
         run_cfg, name, ENGINE_ROLE, workdir=cfg.repo, settings=settings_path, prompt=prompt
     )
     before = gitops.out(cfg.repo, "status", "--porcelain")
+    limit = sk.timeout_s or cfg.engine_timeout_s
+    state.ops_log(
+        cfg,
+        task(scope),
+        "agent_started",
+        f"run {n}: {sk.author} ({name}), time limit {limit // 60} min",
+        run=n,
+        role=sk.author,
+        limit_min=limit // 60,
+    )
+    started = time.monotonic()
     res = executor_for("local", cfg.env_allow).run(
         argv,
         cwd=cfg.repo,
         stdin=prompt if cfg.engines[name].stdin else None,
-        timeout=sk.timeout_s or cfg.engine_timeout_s,
+        timeout=limit,
         pass_env=cfg.engines[name].env,
     )
     text, cost = engine.agent_output(res.stdout)
+    minutes = round((time.monotonic() - started) / 60, 1)
+    state.ops_log(
+        cfg,
+        task(scope),
+        "agent_finished",
+        f"run {n}: exit {res.code}, cost {cost} usd, {minutes} min",
+        run=n,
+        exit=res.code,
+        cost_usd=cost,
+        minutes=minutes,
+    )
     (run_dir / f"{n:02d}.log").write_text(
         f"exit {res.code}\ncost_usd {cost}\n{text}{res.stderr}", encoding="utf-8"
     )
