@@ -225,6 +225,7 @@ class Config:
     sandbox_neo4j_user: str = ""
     test_review: bool = False
     graph_name_paths: tuple[str, ...] = ()
+    docstring_paths: tuple[str, ...] = ()
     nonproduction_patterns: tuple[str, ...] = ()
     cards_dir: Path = Path()
     version_file: Path = Path()
@@ -640,6 +641,7 @@ def load_config(
         sandbox_neo4j_user=str(raw.get("sandbox_neo4j_user", "")),
         test_review=bool(raw.get("test_review", False)),
         graph_name_paths=_strs(raw, "graph_name_paths"),
+        docstring_paths=_strs(raw, "docstring_paths"),
         nonproduction_patterns=nonproduction,
         cards_dir=cards_dir,
         version_file=version_file,

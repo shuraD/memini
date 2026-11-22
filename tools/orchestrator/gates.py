@@ -415,6 +415,7 @@ def _name_literals(repo: Path, rev: str, path: str, names: set[str]) -> list[tup
 TOP_CALLER = re.compile(r"[A-Za-z_][\w.]*:[A-Za-z_]\w*")  # <dotted.module>:<function>
 _SRC = "src/"
 _Scope = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+_Def = ast.FunctionDef | ast.AsyncFunctionDef
 _Key = tuple[str, str]  # (file, qualified name); "" names the module's own top-level code
 
 
@@ -528,6 +529,48 @@ def _reached(files: Mapping[str, Mapping[str, ast.AST]], start: _Key) -> set[_Ke
     return seen
 
 
+def _changed(
+    repo: Path, base: str, rev: str, files: Mapping[str, Mapping[str, ast.AST]]
+) -> list[tuple[str, str, ast.AST]]:
+    """Return ``(file, qualified name, node)`` of every function ``base..rev`` adds or changes."""
+    out = []
+    for status, path in gitops.name_status(repo, base, rev):
+        if status == "D" or path not in files:
+            continue
+        old = _parsed(repo, base, [path]).get(path, {}) if status == "M" else {}
+        for qual, node in sorted(files[path].items()):
+            if isinstance(node, ast.Module | ast.ClassDef):
+                continue
+            if qual in old and ast.dump(old[qual]) == ast.dump(node):
+                continue  # the change did not touch it
+            out.append((path, qual, node))
+    return out
+
+
+def docstring_problems(repo: Path, base: str, rev: str, roots: Sequence[str]) -> list[str]:
+    """Refuse each function ``base..rev`` adds or changes under ``roots`` without its first line.
+
+    The functionality line is the first line of the docstring: what the function does, what it
+    takes, what it returns. A missing docstring or an empty first line is a problem; a function
+    the change does not touch is never refused.
+    """
+    if not roots:
+        return []
+    dirs = [r.rstrip("/") + "/" for r in roots]
+    paths = [
+        p
+        for status, p in gitops.name_status(repo, base, rev)
+        if status != "D" and p.endswith(".py") and p.startswith(tuple(dirs))
+    ]
+    files = _parsed(repo, rev, paths)
+    out = []
+    for path, qual, node in _changed(repo, base, rev, files):
+        doc = ast.get_docstring(node, clean=False) if isinstance(node, _Def) else ""
+        if isinstance(node, _Def) and not (doc or "").split("\n", 1)[0].strip():
+            out.append(f"{path}:{qual} has no functionality line (the first line of its docstring)")
+    return out
+
+
 def reachability_problems(
     repo: Path, base: str, rev: str, top_caller: str, root: str = _SRC
 ) -> list[str]:
@@ -569,17 +612,7 @@ def reachability_problems(
         return [f"top caller {top_caller} does not exist"]
     reached = _reached(files, start)
     names = _stub_names(files)
-    changed = []
-    for status, path in gitops.name_status(repo, base, rev):
-        if status == "D" or path not in files:
-            continue
-        old = _parsed(repo, base, [path]).get(path, {}) if status == "M" else {}
-        for qual, node in sorted(files[path].items()):
-            if isinstance(node, ast.Module | ast.ClassDef):
-                continue
-            if qual in old and ast.dump(old[qual]) == ast.dump(node):
-                continue  # the change did not touch it
-            changed.append((path, qual, node))
+    changed = _changed(repo, base, rev, files)
     touched = {(path, qual) for path, qual, _ in changed}
     helpers = {  # stubs the change did not touch: a body that only calls one is a stub too
         q.rpartition(".")[2]

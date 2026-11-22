@@ -52,6 +52,7 @@ def paths(cfg: Config) -> tuple[Path, Path]:
 
 
 def _norm(name: str) -> str:
+    """Return a distribution name in its normalized form (PEP 503)."""
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
@@ -78,6 +79,7 @@ def _bound(node: ast.stmt) -> list[str]:
 
 
 def _doc(node: ast.AST) -> str:
+    """Return the first line of a def's or class's docstring, cut short; empty when none."""
     doc = ast.get_docstring(node) if isinstance(node, _Def | ast.ClassDef) else None
     return (doc or "").strip().split("\n", 1)[0][:_DOC]
 
@@ -105,6 +107,7 @@ def _api(body: Iterable[ast.stmt], prefix: str = "") -> Names:
 
 
 def _parse(path: Path) -> ast.Module | None:
+    """Return the parsed source file, or None when it does not parse."""
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")  # old escape sequences in library code
@@ -139,6 +142,7 @@ def _read(files: Mapping[str, list[Path]], compiled: Iterable[str]) -> dict[str,
 
 
 def _licence(md: Any) -> str:
+    """Return a distribution's licence from its metadata: expression, classifiers, or text."""
     if md.get("License-Expression"):
         return str(md["License-Expression"])
     classifiers = [c for c in md.get_all("Classifier") or [] if c.startswith("License ::")]
@@ -149,6 +153,7 @@ def _licence(md: Any) -> str:
 
 
 def _distribution(dist: metadata.Distribution) -> dict[str, Any]:
+    """Return one distribution's entry: metadata, top modules, and its modules' names."""
     files: dict[str, list[Path]] = {}
     compiled: list[str] = []
     for f in dist.files or []:
@@ -176,6 +181,7 @@ def _distribution(dist: metadata.Distribution) -> dict[str, Any]:
 
 
 def _stdlib() -> dict[str, Any]:
+    """Return the standard library's entry, read from the interpreter's stdlib folder."""
     root = Path(sysconfig.get_paths()["stdlib"])
     files: dict[str, list[Path]] = {}
     compiled: list[str] = []
@@ -201,6 +207,7 @@ def _stdlib() -> dict[str, Any]:
 
 # ------------------------------------------------------------------ data stores
 def _error(exc: Exception) -> str:
+    """Return an exception as one short line."""
     return f"{type(exc).__name__}: {' '.join(str(exc).split())}"[:300]
 
 
@@ -282,6 +289,7 @@ def build(cfg: Config, env: Mapping[str, str]) -> tuple[Path, Path]:
 
 
 def _summary(inv: Mapping[str, Any], full: Path) -> str:
+    """Return the summary text: the stores, then one block per package."""
     names = store_names(inv)
     lines = [
         "# Capability inventory",
@@ -372,6 +380,7 @@ def resolves(idx: Index, dotted: str) -> bool:
 
 
 def _store_has(names: set[str], name: str) -> bool:
+    """Return True when a store lists ``name`` or a namespace ``name`` holds one of its names."""
     return name in names or any(n.startswith(f"{name}.") for n in names)
 
 
@@ -429,6 +438,7 @@ def missing_names(cfg: Config, inv: Mapping[str, Any], idx: Index, text: str) ->
 
 
 def _dotted(node: ast.expr) -> list[str] | None:
+    """Return the parts of an attribute chain on a plain name (``a.b.c``), or None."""
     parts: list[str] = []
     while isinstance(node, ast.Attribute):
         parts.insert(0, node.attr)
@@ -504,6 +514,7 @@ def entry_points(cfg: Config) -> dict[str, str]:
 
 
 def _literal(args: list[ast.expr]) -> str | None:
+    """Return the first argument when it is a string literal, else None."""
     first = args[0] if args else None
     ok = isinstance(first, ast.Constant) and isinstance(first.value, str)
     return str(first.value) if ok and isinstance(first, ast.Constant) else None

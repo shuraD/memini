@@ -8,6 +8,7 @@ Rules:
 $test_rule
   Any change outside the allowed paths rejects the whole task.
 - Write the minimal, typed (mypy --strict), documented, generic code. No business names, no hardcoded vocabularies, no prompts in code. Follow AGENTS.md.
+- Every function you add or change has a docstring whose first line is its functionality line: what it does, what it takes, what it returns. A gate refuses one without it.
 - You may run exactly these commands, written as shown (no cd, no pipes, no other command):
     uv run python -m tools.orchestrator sandbox-pytest $test_files
     uv run ruff check $allowed_args

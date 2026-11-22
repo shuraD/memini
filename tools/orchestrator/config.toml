@@ -62,6 +62,11 @@ version_file = ""
 # D12 (FLOW-HARD): in these paths a string literal equal to a graph name of config/graph_schema.yaml
 # is refused; use the typed names. Only the files a slice changes are scanned.
 graph_name_paths = ["src/memini/infra/graph/", "src/memini/core/archrag/"]
+# Functionality docstring gate (owner 2026-11-22): in these paths every function a slice adds or
+# changes needs a docstring whose first line is its functionality line (what it does, takes,
+# returns). Empty = off. Set ["src/"] once the slice fixtures of the gate tests carry docstrings
+# (their fake coders add functions without one; changing them is a QA test change).
+docstring_paths = []
 # interpreter for the host-side hold-out run; empty = the orchestrator's own interpreter
 holdout_python = ""
 

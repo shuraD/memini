@@ -417,6 +417,7 @@ def _cmd_doc_drift(cfg: config.Config, args: argparse.Namespace) -> int:
 
 
 def _cmd_skeleton_check(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Check a skeleton document against its cards, the method rules and (--repo) the code."""
     doc = _skeleton_doc(cfg, args)
     rows, bad = skeleton.read(doc)
     squads = {c.id: c.squad for c in enqueue.cards(cfg).values()}
@@ -436,6 +437,7 @@ def _cmd_skeleton_check(cfg: config.Config, args: argparse.Namespace) -> int:
 
 
 def _cmd_inventory(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Write the capability inventory and its summary; print what was found."""
     del args
     full, summary = inventory.build(cfg, os.environ)
     inv = inventory.load(cfg) or {}

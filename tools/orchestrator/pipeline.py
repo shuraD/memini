@@ -902,6 +902,7 @@ class _Run:
         status = gitops.name_status(self.repo, qa_sha, snap)
         hits += gates.graph_literal_problems(self.repo, qa_sha, snap, status, cfg.graph_name_paths)
         hits += gates.reachability_problems(self.repo, qa_sha, snap, self.sp.top_caller)
+        hits += gates.docstring_problems(self.repo, qa_sha, snap, cfg.docstring_paths)
         venv = (self.wt / cfg.python).parents[1]  # the slice's own environment, when it has one
         hits += gates.library_warning_problems(
             self.repo,
