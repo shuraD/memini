@@ -82,6 +82,43 @@ def digest(cfg: Config, scope: str) -> str:
     return hashlib.sha256(cfg.skeleton.doc(KIND, scope).read_bytes()).hexdigest()
 
 
+VERDICT = re.compile(r"\b(REUSE|EXTEND|NEW)\b")
+ENTRY_TABLE = ("Entry point", "Function", "Top caller row")
+
+
+def method_problems(cfg: Config, doc: Path, rows: Sequence[skeleton.Row]) -> list[str]:
+    """Return where the document breaks the architect's method (each names its row or entry).
+
+    Once the inventory is built: every Note starts with its functionality line and gives a
+    verdict REUSE, EXTEND or NEW, and an inventory entry a Note cites exists. Always: every entry
+    point of the repository is in the entry point table or is a top caller.
+    """
+    found: list[str] = []
+    inv = inventory.load(cfg) or {}
+    for r in rows if inv else ():
+        where = f"line {r.line} {r.label}"
+        verdict = VERDICT.search(r.note)
+        if not verdict or not re.search(r"\w", r.note[: verdict.start()]):
+            found.append(
+                f"{where}: the Note needs its functionality line first, then REUSE, EXTEND or NEW"
+            )
+        found += [
+            f"{where}: cites {c}, which is not in the inventory"
+            for c in inventory.missing_citations(inv, r.note)
+        ]
+    listed = {
+        t for row in skeleton.table(doc, ENTRY_TABLE) for t in re.findall(r"[\w.:-]+", row[0])
+    }
+    tops = {r.target for r in rows if r.top}
+    names = {t.rpartition(":")[2] for t in tops}
+    for name, at in inventory.entry_points(cfg).items():
+        if name not in listed and at not in tops and name.replace("-", "_") not in names:
+            found.append(
+                f"entry point {name} ({at}) is neither in the entry point table nor a top caller"
+            )
+    return found
+
+
 def check(
     cfg: Config, scope: str, cards: Sequence[str]
 ) -> tuple[list[skeleton.Row], skeleton.Report | None, list[str]]:
@@ -105,6 +142,7 @@ def check(
     differs = skeleton.compare(rows, source(cfg.repo, cfg.main_branch))
     problems += [f"card {c} has no function" for c in report.missing]
     problems += report.problems
+    problems += method_problems(cfg, sk.doc(KIND, scope), rows)
     problems += skeleton.unexplained(rows, differs, built=False)
     return rows, report, problems
 

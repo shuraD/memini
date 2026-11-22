@@ -425,6 +425,7 @@ def _cmd_skeleton_check(cfg: config.Config, args: argparse.Namespace) -> int:
         rows, args.version, skeletonstage._versions(cfg, args.version, cards), squads
     )
     report.problems[:0] = bad
+    report.problems += skeletonstage.method_problems(cfg, doc, rows)
     print(f"skeleton {doc} against version {args.version}")
     print(skeleton.render(report))
     differs: list[str] = []

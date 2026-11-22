@@ -129,6 +129,22 @@ def read(path: Path) -> tuple[list[Row], list[str]]:
     return rows, problems
 
 
+def table(path: Path, header: Sequence[str]) -> list[list[str]]:
+    """Return the rows of every table whose header starts with ``header`` (case ignored)."""
+    want = [h.casefold() for h in header]
+    rows: list[list[str]] = []
+    inside = False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        cells = _cells(line) if line.lstrip().startswith("|") else []
+        if not cells or [c.casefold() for c in cells[: len(want)]] == want:
+            inside = bool(cells)
+        elif inside and not all(set(c) <= set("-: ") for c in cells):
+            rows.append(cells)
+    return rows
+
+
 def _parse(signature: str) -> _Def | None:
     """Return the parsed ``def`` line, or None when it is not exactly one Python ``def``."""
     try:
