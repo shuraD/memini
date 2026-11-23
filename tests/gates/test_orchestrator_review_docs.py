@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from tests.gates.test_orchestrator_enqueue import cfg as enqueue_cfg  # noqa: F401  (a fixture)
 from tests.gates.test_orchestrator_skeleton_rw import RW_GOOD
-from tests.gates.test_orchestrator_skeleton_stage import VERSIONS
+from tests.gates.test_orchestrator_skeleton_stage import SIZES, VERSIONS
 from tools.orchestrator import config, inventory, reviewdocs, skeleton, skeletonstage
 from tools.orchestrator.executor import Result
 
@@ -143,10 +143,12 @@ class Writer:
             "repo": str(base.repo),
             "cards_dir": str(base.cards_dir),
             "state_dir": str(base.state_dir),
+            "layout": {"layers": ["memini"]},  # this project's code sits in src/memini/
         }
+        self.over = over
         self.cfg = config.load_config(base.repo, overrides=over)
         self.cfg.skeleton.dir.mkdir(parents=True, exist_ok=True)
-        self.cfg.skeleton.doc("skeleton", "baseline").write_text(RW_GOOD)
+        self.cfg.skeleton.doc("skeleton", "baseline").write_text(RW_GOOD + SIZES)
         self.calls: list[tuple[list[str], str]] = []
         self.text = ""
         monkeypatch.setattr(skeletonstage, "executor_for", lambda *_: self)
@@ -204,6 +206,7 @@ def test_the_skeleton_run_is_told_the_rules_only_when_it_writes_every_document(
     steps it is told that later steps write those documents and it may write only its own."""
     w = Writer(enqueue_cfg, monkeypatch)
     w.text = RW_GOOD
+    w.cfg = config.load_config(w.cfg.repo, overrides={**w.over, "skeleton": {"steps": []}})
     skeletonstage._run(w.cfg, "baseline", [], "none")
     over = {"skeleton": {"steps": ["library-review", "reuse-review"]}}
     stepped = config.load_config(

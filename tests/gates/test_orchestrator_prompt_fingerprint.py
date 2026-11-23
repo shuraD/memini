@@ -22,6 +22,7 @@ from tools.orchestrator import config, layout, schemausage, skeletonstage, skele
 from tools.orchestrator.executor import Result
 
 MOVED = "skeleton_moved_to_history"
+STEP_NAMES = ("schema-census", "schema-review", "library-review", "reuse-review")
 
 
 def _own_prompts(s: Stage | Writer, tmp_path: Path) -> Path:
@@ -33,6 +34,9 @@ def _own_prompts(s: Stage | Writer, tmp_path: Path) -> Path:
         "cards_dir": str(s.cfg.cards_dir),
         "state_dir": str(s.cfg.state_dir),
         "prompts_dir": str(prompts),
+        "layout": {"layers": ["memini"]},  # this project's code sits in src/memini/
+        # a Stage test is about the single run's four documents; a Writer test runs one step
+        "skeleton": {"steps": [] if isinstance(s, Stage) else list(STEP_NAMES)},
     }
     s.cfg = config.load_config(s.cfg.repo, overrides=over)
     if isinstance(s, Stage):

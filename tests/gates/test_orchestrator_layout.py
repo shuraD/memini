@@ -121,6 +121,7 @@ def test_the_architect_is_told_the_rules_with_the_configured_values(
         "cards_dir": str(w.cfg.cards_dir),
         "state_dir": str(w.cfg.state_dir),
         "layout": {"extra_forbidden_names": ["base"], "layers": ["low", "high"]},
+        "skeleton": {"steps": []},  # the single run, whose skeleton is the Writer's RW_GOOD
     }
     w.cfg = config.load_config(w.cfg.repo, overrides=over)
     skeletonstage._run(w.cfg, "baseline", [], "none")

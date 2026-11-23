@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 from tests.gates.test_orchestrator_enqueue import cfg as enqueue_cfg  # noqa: F401  (a fixture)
-from tests.gates.test_orchestrator_skeleton_stage import GOOD, Stage
+from tests.gates.test_orchestrator_skeleton_stage import GOOD, STEPS, STEPS_GOOD, Stage
 from tools.orchestrator import config, inventory, skeleton, skeletonstage, state
 from tools.orchestrator.executor import Result
 from tools.orchestrator.hooks import guard_worktree
@@ -160,13 +160,16 @@ def test_the_skeleton_run_logs_agent_started_before_and_agent_finished_after(
             seen.append(len(state.ops_rows(self.cfg, TASK, "agent_finished")))
             return super().run(argv, stdin=stdin, **kw)
 
-    s = Watched(enqueue_cfg, monkeypatch, GOOD)
+    s = Watched(enqueue_cfg, monkeypatch, STEPS_GOOD)
     assert s.cli("skeleton-draft", "baseline") == 0
     assert s.serve("architect") == 1
-    assert seen == [1, 0]
-    assert len(s.rows("agent_started")) == 1
-    (finished,) = s.rows("agent_finished")
-    assert finished["details"]["exit"] == 0
+    runs = 1 + len(STEPS)  # the skeleton run, then each step's own run
+    assert seen == [n for k in range(runs) for n in (k + 1, k)]
+    assert len(s.rows("agent_started")) == runs
+    assert [r["details"].get("step") for r in s.rows("agent_started")] == [None, *STEPS]
+    finished = s.rows("agent_finished")
+    assert len(finished) == runs
+    assert all(f["details"]["exit"] == 0 for f in finished)
 
 
 def test_flow_check_lists_the_inventory_commands_under_step_2(

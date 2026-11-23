@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from tests.gates.test_orchestrator_enqueue import cfg as enqueue_cfg  # noqa: F401  (a fixture)
 from tests.gates.test_orchestrator_skeleton_rw import RW_GOOD
-from tests.gates.test_orchestrator_skeleton_stage import GOOD, VERSIONS
+from tests.gates.test_orchestrator_skeleton_stage import GOOD, SIZES, VERSIONS
 from tools.orchestrator import cli, config, schemausage, skeletonstage, state
 from tools.orchestrator.executor import Result
 
@@ -30,12 +30,13 @@ class Review:
             "repo": str(base.repo),
             "cards_dir": str(base.cards_dir),
             "state_dir": str(base.state_dir),
+            "layout": {"layers": ["memini"]},  # this project's code sits in src/memini/
         }
         self.cfg = config.load_config(base.repo, overrides=self.over)
         for store in self.cfg.inventory.stores:  # no live store in a test
             monkeypatch.delenv(store.uri_env, raising=False)
         self.cfg.skeleton.dir.mkdir(parents=True, exist_ok=True)
-        self.cfg.skeleton.doc("skeleton", "baseline").write_text(text)
+        self.cfg.skeleton.doc("skeleton", "baseline").write_text(text + SIZES)  # with its sizes
         self.calls: list[tuple[list[str], str]] = []
         monkeypatch.setattr(skeletonstage, "executor_for", lambda *_: self)
 

@@ -854,7 +854,7 @@ class Env:
             "| A3 | Text of A3. | dev4 | open | - | - |\n"
         )
         self.doc = caps / "SKELETON-baseline.md"
-        self.doc.write_text(_doc(RUN, SAVE))
+        self.doc.write_text(_doc_rw(RUN_RW, SAVE_RW))
         (self.repo / "src" / "pkg").mkdir(parents=True)
         _git(self.repo, "init", "-q", "-b", "main")
         _git(self.repo, "config", "user.name", "memini-author")
@@ -878,6 +878,22 @@ class Env:
         return cli.main(["skeleton-check", *args, "--config-json", json.dumps(over)])
 
 
+# the step flow (owner 2026-11-23): the command refuses rows without Reads and Writes
+HEAD_RW = (
+    "| Id | File | Function | Signature | Cards | Top caller | Used by | Reads | Writes | Note |"
+)
+SEP_RW = "|---|---|---|---|---|---|---|---|---|---|"
+RUN_RW = f"| F1 | {FILE} | run | `def run(x: int) -> int:` | A1 | {TOP} | - | - | - | the flow |"
+SAVE_RW = (
+    f"| F2 | {FILE} | Store.save | `def save(self, item: str) -> None:` | A2 | {TOP} | F1 "
+    "| - | - | |"
+)
+
+
+def _doc_rw(*rows: str) -> str:
+    return "\n".join(["# Skeleton", "", HEAD_RW, SEP_RW, *rows, ""])
+
+
 @pytest.fixture
 def env(tmp_path: Path) -> Env:
     return Env(tmp_path)
@@ -893,6 +909,9 @@ def test_the_command_passes_a_complete_skeleton(
     assert "| ingest | 1 | 1 | 0 |" in out
     assert "| all | 2 | 2 | 0 |" in out
     assert "functions: 2" in out
+    env.doc.write_text(_doc(RUN, SAVE))  # the same rows without Reads and Writes
+    assert env.run("baseline") == 1
+    assert "no Reads and Writes columns" in capsys.readouterr().out
 
 
 def test_the_command_passes_when_the_code_at_head_matches(env: Env) -> None:
@@ -963,10 +982,10 @@ def test_the_command_refuses_a_document_that_is_not_there(env: Env, tmp_path: Pa
 def test_the_command_reads_the_document_given(env: Env, tmp_path: Path) -> None:
     """--doc replaces the default document."""
     other = tmp_path / "other.md"
-    other.write_text(_doc(RUN))
+    other.write_text(_doc_rw(RUN_RW))
     assert env.run("baseline", "--doc", str(other)) == 1
-    env.doc.write_text(_doc(RUN))
-    other.write_text(_doc(RUN, SAVE))
+    env.doc.write_text(_doc_rw(RUN_RW))
+    other.write_text(_doc_rw(RUN_RW, SAVE_RW))
     assert env.run("baseline", "--doc", str(other)) == 0
 
 
@@ -994,8 +1013,11 @@ def test_the_command_fails_when_the_code_at_head_differs(
 
 def test_the_command_fails_when_a_file_is_not_at_head(env: Env) -> None:
     """A file of the skeleton that is not committed is missing."""
-    rows = (RUN, SAVE, "| src/pkg/new.py | helper | `def helper() -> None` | A1 | pkg.flow:run | |")
-    env.doc.write_text(_doc(*rows))
+    new = (
+        "| F3 | src/pkg/new.py | helper | `def helper() -> None` | A1 | pkg.flow:run | F1 "
+        "| - | - | |"
+    )
+    env.doc.write_text(_doc_rw(RUN_RW, SAVE_RW, new))
     (env.repo / "src" / "pkg" / "new.py").write_text("def helper() -> None: ...\n")
     assert env.run("baseline") == 0
     assert env.run("baseline", "--repo") == 1

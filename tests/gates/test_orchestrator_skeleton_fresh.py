@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 from tests.gates.test_orchestrator_enqueue import cfg as enqueue_cfg  # noqa: F401  (a fixture)
-from tests.gates.test_orchestrator_skeleton_stage import GOOD, Stage
+from tests.gates.test_orchestrator_skeleton_stage import GOOD, STEPS, STEPS_GOOD, Stage
 from tools.orchestrator import config, skeletonstage
 
 MOVED = "skeleton_moved_to_history"
@@ -38,10 +38,12 @@ def test_fresh_moves_every_document_to_the_history_and_drafts_from_nothing(
     """Rule: --fresh moves the scope's documents, unchanged, to a new folder under
     skeleton-history/<scope>/, logs one row naming that folder, and the run is a first draft
     that is not given the old documents' check output."""
-    s = Stage(enqueue_cfg, monkeypatch, GOOD)
+    s = Stage(enqueue_cfg, monkeypatch, STEPS_GOOD)
     docs = _redrafted(s, "--fresh")
 
-    prompt = s.agent_prompts[-1]
+    drafts = [p for p in s.agent_prompts if "FULL SKELETON" in p]  # the steps run after each
+    assert len(drafts) == 2 and len(s.agent_prompts) == 2 * (1 + len(STEPS))
+    prompt = drafts[-1]  # the skeleton run of the --fresh draft
     assert "the first draft" in prompt
     assert "revise the documents" not in prompt
     assert "The machine check now" not in prompt
@@ -74,11 +76,13 @@ def test_fresh_with_no_documents_moves_nothing_and_drafts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Rule: --fresh before any document exists is a first draft with no history folder."""
-    s = Stage(enqueue_cfg, monkeypatch, GOOD)
+    s = Stage(enqueue_cfg, monkeypatch, STEPS_GOOD)
     assert s.cli("skeleton-draft", "baseline", "--fresh") == 0
     assert s.serve("architect") == 1
 
-    assert "the first draft" in s.agent_prompts[-1]
+    assert "FULL SKELETON" in s.agent_prompts[0]
+    assert "the first draft" in s.agent_prompts[0]  # the skeleton run
+    assert len(s.agent_prompts) == 1 + len(STEPS)  # then each step's own run
     assert s.rows(MOVED) == []
     assert not (s.cfg.state_dir / "skeleton-history").exists()
     assert s.cfg.skeleton.doc(skeletonstage.KIND, "baseline").is_file()
