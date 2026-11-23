@@ -24,8 +24,10 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import time
 from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 from tools.orchestrator import (
@@ -266,14 +268,47 @@ def _run(cfg: Config, scope: str, cards: Sequence[str], feedback: str) -> list[s
     return []
 
 
+def to_history(cfg: Config, scope: str) -> Path | None:
+    """Move the scope's documents to ``<state_dir>/skeleton-history/<scope>/<UTC time>/``.
+
+    Nothing is deleted: the documents keep their names in a new folder, and an ops-ledger row
+    says where they went. Return that folder, or None when no document exists.
+    """
+    sk = cfg.skeleton
+    found = [p for p in (sk.doc(k, scope) for k in sk.documents) if p.is_file()]
+    if not found:
+        return None
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    dest = cfg.state_dir / "skeleton-history" / scope / stamp
+    dest.mkdir(parents=True)  # an existing folder is never written into
+    for p in found:
+        shutil.move(p, dest / p.name)
+    names = [p.name for p in found]
+    state.ops_log(
+        cfg,
+        task(scope),
+        "skeleton_moved_to_history",
+        f"--fresh: {', '.join(names)} moved to {dest}",
+        to=str(dest),
+        files=names,
+    )
+    return dest
+
+
 def draft(cfg: Config, move: moves.Move) -> str:
-    """Handle a ``skeleton`` move: draft or revise, check, then the reviewer or the owner."""
+    """Handle a ``skeleton`` move: draft or revise, check, then the reviewer or the owner.
+
+    A move with ``fresh`` first moves the scope's documents to the history (``to_history``),
+    so the run is a first draft.
+    """
     sk = cfg.skeleton
     scope = str(move["payload"]["scope"])
     cards = list(move["payload"].get("cards", []))
     who = move["task"]
     feedback = move["text"] if move["payload"].get("comments") else "none"
     try:
+        if move["payload"].get("fresh"):
+            to_history(cfg, scope)
         if sk.doc(KIND, scope).is_file():  # a revision starts from the current check output
             now = check(cfg, scope, cards)[2]
             feedback += "\nThe machine check now:\n- " + ("\n- ".join(now) or "passes")

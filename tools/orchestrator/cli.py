@@ -531,6 +531,7 @@ def _cmd_skeleton_draft(cfg: config.Config, args: argparse.Namespace) -> int:
         scope=args.scope,
         cards=cards,
         comments=review,
+        fresh=not review and args.fresh,
     )
     print(f"skeleton {args.scope}: moved to {cfg.skeleton.author} as {move_id}")
     return 0
@@ -1072,6 +1073,11 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     sd.add_argument("scope", help="a version section of the Version file, or a feature's name")
     sd.add_argument("--cards", default="", help="a feature: its card ids, comma separated")
     sd.add_argument("--from", dest="sender", default="devops")
+    sd.add_argument(
+        "--fresh",
+        action="store_true",
+        help="move the scope's documents to the history first, then draft from nothing",
+    )
     sv = add("skeleton-review", "send review comments on a scope's skeleton to the author role")
     sv.add_argument("scope")
     sv.add_argument("--text", required=True, help="the comments")
