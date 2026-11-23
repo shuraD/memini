@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
 
 from tools.orchestrator import skeleton
@@ -31,6 +32,7 @@ def values(cfg: Config) -> dict[str, str]:
         "function_limit": str(lay.function_limit),
         "forbidden_names": ", ".join(lay.forbidden_names) or "none",
         "layers": ", ".join(lay.layers) or "none configured",
+        "entry_modules": ", ".join(lay.entry_modules) or "none",
     }
 
 
@@ -41,16 +43,36 @@ def layer(cfg: Config, file: str) -> int | None:
     return found[0] if found else None
 
 
+def entry(cfg: Config, file: str, files: Sequence[str]) -> bool:
+    """Return True when ``file`` is an entry module at a package top.
+
+    A package top is the folder that holds the layer folders of ``files``.
+    """
+    tops = set()
+    for other in files:
+        parts = PurePosixPath(other).parts[:-1]
+        at = next((i for i, p in enumerate(parts) if p in cfg.layout.layers), None)
+        if at is not None:
+            tops.add(PurePosixPath(*parts[:at]))
+    path = PurePosixPath(file)
+    return any(
+        path.parent == top and fnmatch(path.name, glob)
+        for top in tops
+        for glob in cfg.layout.entry_modules
+    )
+
+
 def problems(cfg: Config, doc: Path, rows: Sequence[skeleton.Row]) -> list[str]:
     """Return where the skeleton's planned files break the layout rules (none: they pass)."""
     lay = cfg.layout
     found: list[str] = []
+    files = list(dict.fromkeys(r.file for r in rows))
     sizes = {c[0]: c for c in skeleton.table(doc, SIZE)}
     for file in dict.fromkeys(r.file for r in rows):
         path = PurePosixPath(file)
         named = [p for p in (*path.parts[:-1], path.stem) if p in lay.forbidden_names]
         found += [f"{file}: {n!r} is a forbidden generic name" for n in named]
-        if lay.layers and layer(cfg, file) is None:
+        if lay.layers and layer(cfg, file) is None and not entry(cfg, file, files):
             found.append(f"{file}: in no layer ({', '.join(lay.layers)})")
         size = sizes.get(file)
         estimate = size[SIZE.index("Estimated lines")] if size and len(size) >= len(SIZE) else ""

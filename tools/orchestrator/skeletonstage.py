@@ -41,6 +41,7 @@ from tools.orchestrator import (
     planner,
     schemausage,
     skeleton,
+    skeletonstats,
     skeletonsteps,
     state,
     vprnd,
@@ -59,6 +60,12 @@ _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 def task(scope: str) -> str:
     """Return the id the moves and ops rows of a scope's skeleton carry."""
     return f"{KIND}-{scope}"
+
+
+def auto(cfg: Config, move: moves.Move) -> bool:
+    """Return True when the move's steps run on their own (its ``steps``, else the config)."""
+    steps = move["payload"].get("steps")
+    return cfg.skeleton.auto_steps if steps is None else steps == "all"
 
 
 def scope_cards(cfg: Config, scope: str) -> list[str]:
@@ -162,6 +169,9 @@ def old_command_problems(cfg: Config, doc: Path, rows: Sequence[skeleton.Row]) -
         command, row_id, why = [*cells, "", "", ""][:3]
         if command.split():  # "group add" or "add": the command is its last word
             table.setdefault(command.split()[-1], (row_id, why.strip(" -")))
+    serves: dict[str, set[str]] = {}  # a top caller row -> the old commands the table gives it
+    for command, (row_id, _) in table.items():
+        serves.setdefault(row_id, set()).add(command)
     found: list[str] = []
     for name, at in inventory.entry_points(cfg, old, cfg.skeleton.old_code_skip).items():
         own = name.replace("-", "_")
@@ -178,6 +188,11 @@ def old_command_problems(cfg: Config, doc: Path, rows: Sequence[skeleton.Row]) -
             found.append(f"{where}: row {row_id} of the old command table is not a top caller")
         elif not why:
             found.append(f"{where}: the old command table gives no reason why {row_id} serves it")
+        elif len(serves[row_id]) > 1:
+            found.append(
+                f"{where}: row {row_id} serves several old commands "
+                f"({', '.join(sorted(serves[row_id]))}), a group: give it a top caller of its own"
+            )
     return found
 
 
@@ -376,6 +391,12 @@ def _run(
     return []
 
 
+def gate(cfg: Config, scope: str, cards: Sequence[str]) -> tuple[list[skeleton.Row], list[str]]:
+    """Return the skeleton's rows and the problems that keep the later steps waiting."""
+    rows, _, found = check(cfg, scope, cards, documents=False)
+    return rows, found + ([] if cfg.skeleton.steps else skeleton.rw_problems(rows))
+
+
 def run_step(cfg: Config, scope: str, cards: Sequence[str], step: str) -> list[str]:
     """Run one step after the skeleton draft alone; return its document's problems (none: ok).
 
@@ -394,8 +415,7 @@ def run_step(cfg: Config, scope: str, cards: Sequence[str], step: str) -> list[s
     ):
         msg = f"[skeleton.step.{step}] names no machine step or no known check"
         raise ValueError(msg)
-    rows, _, found = check(cfg, scope, cards, documents=False)
-    found += [] if sk.steps else skeleton.rw_problems(rows)
+    rows, found = gate(cfg, scope, cards)
     if found:
         return [f"the skeleton of {scope} fails its check, {step} waits for it", *found]
     known = known_ids(cfg, scope, cards)
@@ -428,6 +448,61 @@ def run_step(cfg: Config, scope: str, cards: Sequence[str], step: str) -> list[s
         problems=found[:20],
     )
     return found
+
+
+def step_done(cfg: Config, scope: str, step: str, then: str = "") -> bool:
+    """Return True when ``step`` is done: its document written, its check passed when it last ran.
+
+    A step whose document ``then`` (the next step) completes is done once it ran.
+    """
+    sk = cfg.skeleton
+    st = sk.step[step]
+    if not sk.doc(st.document, scope).is_file():
+        return False
+    ran = [
+        r for r in state.ops_rows(cfg, task(scope), "skeleton_step") if r["details"]["step"] == step
+    ]
+    shared = bool(then) and sk.step[then].document == st.document
+    return bool(ran) and (shared or not ran[-1]["details"]["problems"])
+
+
+def waits_for(cfg: Config, scope: str, step: str) -> str:
+    """Return why ``step`` may not run by hand yet: the previous step is not done ("": it may).
+
+    The first step waits for the skeleton's own check, which ``run_step`` runs.
+    """
+    steps = cfg.skeleton.steps
+    at = steps.index(step) if step in steps else 0
+    if at == 0 or step_done(cfg, scope, steps[at - 1], then=step):
+        return ""
+    return f"{step} waits: {steps[at - 1]} is not done; run `{steps[at - 1]} {scope}` first"
+
+
+def _step_rows(cfg: Config, scope: str, cards: Sequence[str]) -> list[tuple[str, str]]:
+    """Return a (name, value) row per step: done or not, and its check's problems now."""
+    sk = cfg.skeleton
+    rows, found = gate(cfg, scope, cards)
+    steps = [("Step skeleton", f"{'not done' if found else 'done'}, {len(found)} problems")]
+    known = known_ids(cfg, scope, cards)
+    for at, step in enumerate(sk.steps):
+        then = sk.steps[at + 1] if at + 1 < len(sk.steps) else ""
+        done = "done" if step_done(cfg, scope, step, then=then) else "not done"
+        n = len(skeletonsteps.problems(cfg, scope, rows, known, only=[step]))
+        steps.append((f"Step {step}", f"{done}, {n} problems"))
+    return steps
+
+
+def stats(cfg: Config, scope: str, cards: Sequence[str], compare: Path | None = None) -> Path:
+    """(Re)write the scope's stats summary (``skeletonstats``); return its path.
+
+    After the documents' numbers, a row per step: done or not, and its check's problems now
+    (None when the checks cannot run, e.g. no Version file).
+    """
+    try:
+        steps = _step_rows(cfg, scope, cards)
+    except (OSError, ValueError):
+        steps = [(f"Step {s}", skeletonstats.NONE) for s in (KIND, *cfg.skeleton.steps)]
+    return skeletonstats.write(cfg, scope, steps, VERDICT, compare)
 
 
 def to_history(
@@ -475,6 +550,7 @@ def later_steps(cfg: Config, scope: str, cards: Sequence[str]) -> list[str]:
         if found and cfg.skeleton.step[name].prompt:
             found = run_step(cfg, scope, cards, name)
             left += found
+        stats(cfg, scope, cards)
     return list(dict.fromkeys([*check(cfg, scope, cards)[2], *left]))
 
 
@@ -482,7 +558,9 @@ def draft(cfg: Config, move: moves.Move) -> str:
     """Handle a ``skeleton`` move: draft or revise, check, then the reviewer or the owner.
 
     With ``[skeleton] steps`` the draft writes the skeleton alone; once it passes its own check
-    the steps run in their order (``later_steps``) and the whole check decides. A move with
+    the steps run in their order (``later_steps``) and the whole check decides. With
+    ``auto_steps`` false no step runs: an ops row names the step that waits and the reviewer
+    gets the move, as without steps. A move with
     ``fresh`` first moves the scope's documents to the history (``to_history``), so the run is
     a first draft; so does a skeleton document that records the fingerprint of other prompt
     files than the current ones (only the documents this run writes are moved).
@@ -523,8 +601,19 @@ def draft(cfg: Config, move: moves.Move) -> str:
             if not problems:
                 break
             feedback = "Fix only these problems:\n- " + "\n- ".join(problems)
-        if not problems and sk.steps:
+        if sk.steps:  # the skeleton is the first step of the stats summary
+            stats(cfg, scope, cards)
+        if not problems and sk.steps and auto(cfg, move):
             problems = later_steps(cfg, scope, cards)
+        elif not problems and sk.steps:  # the owner runs each step's command by hand
+            state.ops_log(
+                cfg,
+                who,
+                "skeleton_step_waiting",
+                f"{sk.steps[0]} waits: run `{sk.steps[0]} {scope}` ([skeleton] auto_steps = false)",
+                next=sk.steps[0],
+                steps=list(sk.steps),
+            )
     except Exception as exc:  # an open move would repeat the agent run every cycle
         problems = [f"the run failed ({type(exc).__name__}: {exc})"]
     if problems:
@@ -540,6 +629,7 @@ def draft(cfg: Config, move: moves.Move) -> str:
         text=f"judge the skeleton of {scope} against its cards ({_size(rows)}, check ok)",
         scope=scope,
         cards=cards,
+        **({"steps": move["payload"]["steps"]} if move["payload"].get("steps") else {}),
     )
     return f"drafted: {_size(rows)}; check ok; sent to {sk.reviewer}"
 
@@ -559,7 +649,8 @@ def review(cfg: Config, move: moves.Move) -> str:
     cards = list(move["payload"].get("cards", []))
     who = move["task"]
     try:
-        rows, report, problems = check(cfg, scope, cards)
+        # steps run by hand may not have written their documents yet: the skeleton alone
+        rows, report, problems = check(cfg, scope, cards, documents=auto(cfg, move) or not sk.steps)
         if problems or report is None:
             findings = [f"the machine check fails: {p}" for p in problems]
         else:

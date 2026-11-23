@@ -4,6 +4,6 @@ Layout (the same rules for every project; the machine checks the planned files)
 - No file or package is named $forbidden_names: a name says what the code does.
 - An entry point (a CLI command, a tool or resource of a server, an API module: the interfaces found in the code) holds no logic: it reads its input and calls the one function that does the work.
 - One package per capability.
-- Every file sits in one layer, a folder named after it; the layers from the bottom up: $layers. A layer imports only itself and the layers below it, so a row's Used by never names a row of a lower layer.
+- Every file sits in one layer, a folder named after it; the layers from the bottom up: $layers. A layer imports only itself and the layers below it, so a row's Used by never names a row of a lower layer. Only the entry-point modules ($entry_modules) sit at the package top, outside the layers.
 - The size budget table's first columns are exactly these, one row per file of the skeleton, the estimated lines a number:
 | File | Why it exists | Rows | Lines on main | Estimated lines | Against the KPI |

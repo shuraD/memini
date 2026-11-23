@@ -240,8 +240,35 @@ timeout_s = 5400              # the draft run's time limit; 0 = engine_timeout_s
 # any step set, every skeleton row must declare its Reads and Writes. Empty: one run writes
 # every document (the flow the frozen stage tests pin).
 steps = ["schema-census", "schema-review", "library-review", "reuse-review"]
+# true: once the skeleton passes, the stage runs the steps above itself; false (owner 2026-11-23):
+# it logs the step that waits and goes on to the review; the owner runs each step's command by
+# hand and checks its numbers before the next. Kept true here: 8 frozen skeleton tests read this
+# file and pin the automatic steps (false here needs OWNER-APPROVED-TEST-CHANGE); turn it off
+# with a --config file holding [skeleton] auto_steps = false
+auto_steps = true
+# the stats summary of the documents (skeleton-stats <scope> [--compare DIR]; every step command
+# rewrites it), next to the documents
+stats_document = "STATS-{scope}.md"
 # the rules prompts the single run follows for the documents after the skeleton (steps empty)
 single_run_rules = ["rules_schema_proof", "rules_library", "rules_reuse"]
+
+# What each number of the stats summary means, by its name; a family (its first words) gives
+# {value} the rest of the name. Every number is counted from table rows, never from words.
+[skeleton.stats]
+"Functions" = "function rows of the skeleton"
+"Files" = "distinct files the function rows name"
+"Cards covered" = "distinct card ids the function rows serve"
+"Top callers" = "function rows that name themselves as their top caller"
+"Functions with no card" = "function rows with no card id"
+"Functionality verdict" = "function rows whose Note gives the verdict {value}"
+"Schema item rows" = "item rows of the schema usage document"
+"Schema verdict" = "schema item rows with the machine verdict {value}"
+"Library functions reviewed" = "rows of the library review's verdict table"
+"Library verdict" = "library review rows with the verdict {value}"
+"Library lines saved" = "sum of the library review's Lines saved cells"
+"Reuse open findings" = "rows of the reuse review's findings table"
+"Reuse past merges" = "rows of the reuse review's Old functions table"
+"Step" = "step {value}: done (its document written, its check passed when it last ran) or not, and the problems its check finds now"
 
 # A step after the skeleton draft; its name is its command. document: the one document it writes;
 # prompt: its prompt file (none: a machine step); rules: a rules file its prompt includes; check:
@@ -283,6 +310,9 @@ forbidden_names = ["utils", "helpers", "misc", "common"]  # no file or package h
 extra_forbidden_names = []              # the project's own forbidden names
 # the project's layers, from the bottom up: a layer imports only itself and the layers below it
 layers = ["infra", "core", "extensions"]
+# the entry-point modules (the interfaces), globs from the package top (the folder holding the
+# layers): they sit there, outside the layers
+entry_modules = ["cli.py", "mcp_server.py", "capabilities.py"]
 
 # The schema census (`schema-census <scope>`, owner 2026-11-23): every stored item from the union
 # of the schema files, the live store (read-only, local host only) and the old code's query strings.

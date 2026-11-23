@@ -131,6 +131,13 @@ class Skeleton:
     # the steps that follow the skeleton draft, in order (empty: one run writes every document)
     steps: tuple[str, ...] = ()
     step: Mapping[str, Step] = dataclasses.field(default_factory=dict)  # by name
+    # True: the stage runs the steps itself once the skeleton passes; False: the owner runs each
+    # step's command by hand and the stage goes on to the review
+    auto_steps: bool = True
+    stats_document: str = "STATS-{scope}.md"  # the stats summary, next to the documents
+    # what each number of the stats summary means, by its name (a family: by its first words,
+    # with {value} for the rest of the name, e.g. "Schema verdict" for "Schema verdict KEEP")
+    stats: Mapping[str, str] = dataclasses.field(default_factory=dict)
     single_run_rules: tuple[str, ...] = ()  # rules prompt files the single run follows
 
     def doc(self, kind: str, scope: str) -> Path:
@@ -200,6 +207,7 @@ class Layout:
     function_limit: int = 0  # lines a function never passes
     forbidden_names: tuple[str, ...] = ()  # generic file and package names, the project's added
     layers: tuple[str, ...] = ()  # from the bottom up: a layer imports itself and those below
+    entry_modules: tuple[str, ...] = ()  # globs, from the package top: entry points, no layer
 
 
 @dataclass(frozen=True)
@@ -421,6 +429,14 @@ def _inside(path: Path, root: Path) -> bool:
     return path == root or root in path.parents
 
 
+def _flag(raw: Mapping[str, Any], key: str, *, default: bool) -> bool:
+    value = raw.get(key, default)
+    if not isinstance(value, bool):
+        msg = f"{key} must be true or false, not {value!r}"
+        raise ConfigError(msg)
+    return value
+
+
 def _strs(raw: Mapping[str, Any], key: str) -> tuple[str, ...]:
     value = raw.get(key, [])
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
@@ -533,6 +549,9 @@ def _skeleton(
             )
             for name, st in raw.get("step", {}).items()
         },
+        auto_steps=_flag(raw, "auto_steps", default=True),
+        stats_document=str(raw.get("stats_document") or "STATS-{scope}.md"),
+        stats={str(k): str(v) for k, v in raw.get("stats", {}).items()},
         single_run_rules=_strs(raw, "single_run_rules"),
     )
     for role in (out.author, out.reviewer):
@@ -625,6 +644,7 @@ def _layout(raw: Mapping[str, Any], defaults: Mapping[str, Any]) -> Layout:
         **{k: int(raw.get(k, 0)) for k in _LIMITS},
         forbidden_names=_strs(raw, "forbidden_names") + _strs(raw, "extra_forbidden_names"),
         layers=_strs(raw, "layers"),
+        entry_modules=_strs(raw, "entry_modules"),
     )
 
 

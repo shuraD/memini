@@ -441,16 +441,61 @@ def _cmd_skeleton_check(cfg: config.Config, args: argparse.Namespace) -> int:
     return 0 if report.ok and not differs else 1
 
 
-def _cmd_schema_census(cfg: config.Config, args: argparse.Namespace) -> int:
-    """Take a scope's schema census: every stored item, kept and written into its document."""
-    items, notes = schemausage.take(cfg, args.scope, os.environ)
+def _print_census(scope: str, items: Mapping[str, schemausage.Item], notes: Sequence[str]) -> None:
+    """Print a census: the item count per source, then its notes."""
     counts = ", ".join(
         f"{s} {sum(s in i.sources for i in items.values())}" for s in schemausage.SOURCES
     )
-    print(f"schema census {args.scope}: {len(items)} items ({counts})")
+    print(f"schema census {scope}: {len(items)} items ({counts})")
     print("\n".join(notes))
-    print(f"written: {cfg.skeleton.doc(cfg.census.document, args.scope)}")
+
+
+def _print_step(step: str, scope: str, found: Sequence[str]) -> int:
+    """Print a step's check result; return its exit code (1: the check fails)."""
+    print(f"{step} {scope}: " + ("check ok" if not found else f"{len(found)} problems"))
+    print("\n".join(found))
+    return 1 if found else 0
+
+
+def _stats(cfg: config.Config, scope: str, cards: Sequence[str]) -> None:
+    """Rewrite the scope's stats summary after a step and say where it is."""
+    print(f"stats: {skeletonstage.stats(cfg, scope, cards)}")
+
+
+def _cmd_skeleton_stats(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Write a scope's stats summary (optionally against the documents of another folder)."""
+    cards = [c for c in args.cards.split(",") if c] or skeletonstage.scope_cards(cfg, args.scope)
+    out = skeletonstage.stats(cfg, args.scope, cards, args.compare)
+    print(out.read_text(encoding="utf-8"), end="")
+    print(f"written: {out}")
     return 0
+
+
+def _cmd_schema_census(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Take a scope's schema census: every stored item, kept and written into its document.
+
+    With ``[skeleton] auto_steps`` false the census is the step run by hand: it prints the
+    step's check too and exits 1 while that check fails.
+    """
+    doc = cfg.skeleton.doc(cfg.census.document, args.scope)
+    if cfg.skeleton.auto_steps:
+        items, notes = schemausage.take(cfg, args.scope, os.environ)
+        _print_census(args.scope, items, notes)
+        print(f"written: {doc}")
+        _stats(cfg, args.scope, skeletonstage.scope_cards(cfg, args.scope))
+        return 0
+    if waits := skeletonstage.waits_for(cfg, args.scope, args.cmd):
+        raise ValueError(waits)
+    kept_file = schemausage.path(cfg, args.scope)
+    before = kept_file.stat().st_mtime_ns if kept_file.is_file() else None
+    cards = skeletonstage.scope_cards(cfg, args.scope)
+    found = skeletonstage.run_step(cfg, args.scope, cards, args.cmd)
+    kept = schemausage.load(cfg, args.scope)
+    if kept is not None and kept_file.stat().st_mtime_ns != before:  # taken by this run
+        _print_census(args.scope, *kept)
+        print(f"written: {doc}")
+    _stats(cfg, args.scope, cards)
+    return _print_step(args.cmd, args.scope, found)
 
 
 def _cmd_schema_check(cfg: config.Config, args: argparse.Namespace) -> int:
@@ -466,12 +511,18 @@ def _cmd_schema_check(cfg: config.Config, args: argparse.Namespace) -> int:
 
 
 def _cmd_step(cfg: config.Config, args: argparse.Namespace) -> int:
-    """Run one step after the skeleton draft alone, on the current documents; print its check."""
+    """Run one step after the skeleton draft alone, on the current documents; print its check.
+
+    With ``[skeleton] auto_steps`` false it refuses while the previous step is not done.
+    """
+    if not cfg.skeleton.auto_steps and (
+        waits := skeletonstage.waits_for(cfg, args.scope, args.cmd)
+    ):
+        raise ValueError(waits)
     cards = [c for c in args.cards.split(",") if c] or skeletonstage.scope_cards(cfg, args.scope)
     found = skeletonstage.run_step(cfg, args.scope, cards, args.cmd)
-    print(f"{args.cmd} {args.scope}: " + ("check ok" if not found else f"{len(found)} problems"))
-    print("\n".join(found))
-    return 1 if found else 0
+    _stats(cfg, args.scope, cards)
+    return _print_step(args.cmd, args.scope, found)
 
 
 def _cmd_docs_check(cfg: config.Config, args: argparse.Namespace) -> int:
@@ -596,6 +647,7 @@ def _cmd_skeleton_draft(cfg: config.Config, args: argparse.Namespace) -> int:
         cards=cards,
         comments=review,
         fresh=not review and args.fresh,
+        **({"steps": args.steps} if not review and args.steps else {}),
     )
     print(f"skeleton {args.scope}: moved to {cfg.skeleton.author} as {move_id}")
     return 0
@@ -1148,6 +1200,12 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         action="store_true",
         help="move the scope's documents to the history first, then draft from nothing",
     )
+    sd.add_argument(
+        "--steps",
+        choices=["all", "one"],
+        help="all: the later steps run on their own; one: stop after the skeleton "
+        "(default: [skeleton] auto_steps)",
+    )
     sc = add("schema-census", "list every stored item of a scope into its schema document")
     sc.add_argument("scope")
     for name, text in (
@@ -1158,6 +1216,10 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         st = add(name, text)
         st.add_argument("scope")
         st.add_argument("--cards", default="", help="a feature: its card ids, comma separated")
+    ss = add("skeleton-stats", "write a scope's stats summary: the documents' numbers, steps")
+    ss.add_argument("scope")
+    ss.add_argument("--compare", type=Path, help="count the same-named documents here too")
+    ss.add_argument("--cards", default="", help="a feature: its card ids, comma separated")
     lc = add("layout-check", "check a skeleton's planned files: sizes, names, layers, imports")
     lc.add_argument("scope")
     dc = add("docs-check", "check the documents of the steps after the skeleton")
@@ -1234,6 +1296,7 @@ _COMMANDS = {
     "schema-review": _cmd_step,
     "library-review": _cmd_step,
     "reuse-review": _cmd_step,
+    "skeleton-stats": _cmd_skeleton_stats,
     "docs-check": _cmd_docs_check,
     "layout-check": _cmd_layout_check,
     "skeleton-review": _cmd_skeleton_draft,

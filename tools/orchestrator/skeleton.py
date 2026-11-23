@@ -8,7 +8,8 @@ is read, one row per function: the file under ``src/``, the function's qualified
 (``Class.method`` for a method), its ``def`` line (a ``|`` inside it is written ``\|``), the card
 ids it serves (``-`` for none), the top caller of its flow as ``<dotted.module>:<function>`` (a
 row that names itself is a top caller; several callers are comma separated), and a note. A row
-with no card that is not a top caller is "extra": its note must say why it exists.
+with no card that is not a top caller is "extra": its note must say why it exists (one whose
+note names the rows that call it, "used by G03, V04", all rows of the document, is not extra).
 
 A table may instead have the header
 
@@ -48,6 +49,9 @@ _NONE = ("", "-")
 _BODY = ast.dump(ast.parse("...").body[0])
 _KINDS = {"property", "cached_property", "staticmethod", "classmethod"}  # change how it is called
 _Def = ast.FunctionDef | ast.AsyncFunctionDef
+
+# a Note naming the rows that call a function: "used by G03, V04" (row ids of the document)
+CALLED_BY = re.compile(r"\bused by\s+([\w-]+(?:\s*,\s*[\w-]+)*)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -276,6 +280,7 @@ def check(
         msg = f"no card of version {version!r}; versions: {known}"
         raise ValueError(msg)
     report = Report(functions=len(rows), problems=_row_problems(rows))
+    ids = {r.id for r in rows if r.id}
     mapped = {c for r in rows for c in r.cards}
     for card in wanted:
         squad = squads.get(card, "-")
@@ -290,7 +295,8 @@ def check(
                 report.problems.append(f"{where}: card {card} is unknown or not built")
             elif versions[card] != version:
                 report.problems.append(f"{where}: card {card} is of version {versions[card]}")
-        if not r.cards and not r.top:
+        called = [i for m in CALLED_BY.finditer(r.note) for i in re.split(r"\s*,\s*", m[1])]
+        if not r.cards and not r.top and not (called and set(called) <= ids):
             report.extra.append(f"{r.label}: {r.note or 'NO REASON'}")
     return report
 
