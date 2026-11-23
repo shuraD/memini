@@ -3,7 +3,8 @@
 Library review: every row id of the skeleton is in exactly one of the tables
 ``| Id | Function | What it does | Provided by | Verdict | Lines saved |`` and
 ``| Id | Why not reviewed |``, one id per row (no range, no list); a verdict is USE THE LIBRARY,
-ALREADY USES IT or KEEP and cites an inventory entry or ``none found: <searched>``; the
+ALREADY USES IT or KEEP and cites an inventory entry or ``none found: <searched>``; USE THE
+LIBRARY replaces hand-written code, so its lines saved is a number above 0; the
 ``| Verdict | Count |`` summary equals the rows.
 
 Reuse review: each row of ``| Finding | Pass | Rows | Why the same | Proposed function |
@@ -66,9 +67,14 @@ def library_problems(cfg: Config, doc: Path, rows: Sequence[skeleton.Row]) -> li
             found.append(f"row {row_id} is in neither the verdict table nor 'Why not reviewed'")
         elif listed.count(row_id) > 1:
             found.append(f"row {row_id} is listed {listed.count(row_id)} times")
-    for row_id, *_, provided, verdict, _saved in reviewed:
+    for row_id, *_, provided, verdict, saved in reviewed:
         if verdict not in VERDICTS:
             found.append(f"row {row_id}: verdict {verdict!r} is not one of {', '.join(VERDICTS)}")
+        elif verdict == VERDICTS[0] and not re.fullmatch(r"0*[1-9]\d*", saved.strip()):
+            found.append(
+                f"row {row_id}: {verdict} replaces hand-written code: lines saved {saved!r} "
+                "must be above 0 (using what the old code used is ALREADY USES IT)"
+            )
         found += [f"row {row_id}: Provided by {p}" for p in _cites(cfg, provided)]
     found += [
         f"row {i}: no reason why it was not reviewed" for i, why in skipped if not why.strip(" -")

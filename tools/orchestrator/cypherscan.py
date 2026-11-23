@@ -8,13 +8,19 @@ relationship pattern ``[r:TYPE]``, the keys of a property map after a pattern
 ``(v:Label {key: ...})``, and ``v.property`` where ``v`` is bound to labels or types in the same
 query. A use is recorded as ``<file>:<line> <function>`` (the function holding the string).
 Queries assembled from several variables lose their bindings: such names are not found.
+
+Only Cypher is read: docstrings are skipped, and a string is a query only when it holds a node
+or relationship pattern or starts with a clause keyword. A name glued to an f-string placeholder
+(``ArchRAG_Community_L{level}``) is dropped: the code chooses it at run time. ``SET v += $map``
+(or ``= $map``) after a writer clause writes properties chosen at run time: the item
+``<label>.*`` records that writer. ``rename`` gives an old label or type its new schema name.
 """
 
 from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -27,6 +33,10 @@ _REL = re.compile(
 _LABEL = re.compile(r"`?([A-Za-z_]\w*)`?")
 _KEY = re.compile(r"([A-Za-z_]\w*)\s*:")
 _PROP = re.compile(r"(?<![\w$.])([A-Za-z_]\w*)\.([A-Za-z_]\w*)")
+_DYNAMIC = re.compile(r"(?<![\w$.])([A-Za-z_]\w*)\s*\+?=\s*\$")  # SET v += $map
+HOLE = "\ufffc"  # an f-string placeholder in a scanned string
+_GLUED = re.compile(rf"[\w`]*{HOLE}[\w`]*")
+DYNAMIC = "*"  # the property name of the item that records a run-time property map
 
 
 @dataclass
@@ -38,18 +48,31 @@ class Uses:
     readers: list[str] = field(default_factory=list)
 
 
+def _docstring(node: ast.AST) -> ast.Constant | None:
+    """Return the docstring literal of a module, class or function (None: it has none)."""
+    if not isinstance(node, ast.Module | ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+        return None
+    first = node.body[0] if node.body else None
+    if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+        return first.value if isinstance(first.value.value, str) else None
+    return None
+
+
 def _strings(tree: ast.AST) -> Iterator[tuple[ast.AST, str, str]]:
-    """Yield every string literal with the qualified name of the function that holds it."""
+    """Yield every string literal (no docstring) with the qualified name of its function."""
+    docs = {id(d) for n in ast.walk(tree) if (d := _docstring(n)) is not None}
 
     def walk(node: ast.AST, where: str) -> Iterator[tuple[ast.AST, str, str]]:
         for child in ast.iter_child_nodes(node):
+            if id(child) in docs:
+                continue
             if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
                 yield from walk(child, f"{where}.{child.name}".lstrip("."))
             elif isinstance(child, ast.Constant) and isinstance(child.value, str):
                 yield child, child.value, where or "<module>"
             elif isinstance(child, ast.JoinedStr):
                 parts = [
-                    v.value if isinstance(v, ast.Constant) else "{}"
+                    v.value if isinstance(v, ast.Constant) else HOLE
                     for v in child.values
                     if isinstance(v, ast.Constant | ast.FormattedValue)
                 ]
@@ -72,7 +95,9 @@ def _bindings(query: str) -> dict[str, tuple[str, tuple[str, ...]]]:
     return bound
 
 
-def _named(part: str, bound: dict[str, tuple[str, tuple[str, ...]]]) -> Iterator[tuple[str, str]]:
+def _named(
+    part: str, bound: dict[str, tuple[str, tuple[str, ...]]], *, writes: bool = False
+) -> Iterator[tuple[str, str]]:
     """Yield (item, kind) for every stored item one clause of a query names."""
     for pattern, kind in ((_NODE, "node"), (_REL, "relationship")):
         for m in pattern.finditer(part):
@@ -83,6 +108,22 @@ def _named(part: str, bound: dict[str, tuple[str, tuple[str, ...]]]) -> Iterator
     for m in _PROP.finditer(part):
         kind, owners = bound.get(m[1], ("", ()))
         yield from ((f"{n}.{m[2]}", f"{kind} property") for n in owners)
+    for m in _DYNAMIC.finditer(part) if writes else ():
+        kind, owners = bound.get(m[1], ("", ()))
+        yield from ((f"{n}.{DYNAMIC}", f"{kind} property") for n in owners)
+
+
+def is_cypher(text: str, keywords: Sequence[str]) -> bool:
+    """Return True when ``text`` reads as a query: a pattern, or a clause keyword first."""
+    first = re.match(r"\s*(" + "|".join(re.escape(k) for k in keywords) + r")\b", text)
+    return bool(_NODE.search(text) or _REL.search(text) or (keywords and first))
+
+
+def rename(name: str, renames: Mapping[str, str]) -> str:
+    """Return ``name`` with its label or type (the part before ``.``) under its new name."""
+    owner, dot, rest = name.partition(".")
+    new = next((v for k, v in renames.items() if re.fullmatch(k, owner)), owner)
+    return new + dot + rest
 
 
 def scan_text(
@@ -91,15 +132,17 @@ def scan_text(
     """Return (item, kind, ``writer`` or ``reader``) for one query string, or [] for none."""
     keywords = sorted({*writers, *readers}, key=len, reverse=True)
     cut = re.compile(r"\b(" + "|".join(re.escape(k) for k in keywords) + r")\b")
+    text = _GLUED.sub(HOLE, text)  # a name the code completes at run time is no name
     marks = list(cut.finditer(text))
-    if not marks:
+    if not marks or not is_cypher(text, keywords):
         return []
     bound = _bindings(text)
     found: list[tuple[str, str, str]] = []
     for i, m in enumerate(marks):
         end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
         role = "writer" if m[1] in writers else "reader"
-        found += [(item, kind, role) for item, kind in _named(text[m.end() : end], bound)]
+        named = _named(text[m.end() : end], bound, writes=role == "writer")
+        found += [(item, kind, role) for item, kind in named]
     return found
 
 

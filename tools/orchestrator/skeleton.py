@@ -44,6 +44,7 @@ HEADER_RW = ("Id", *HEADER[:5], "Used by", "Reads", "Writes", "Note")
 _ITEM = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:=\S.*)?")
 ROOT = "src"
 FIX = "APPROVED-FIX"
+OWNED = "(the skeleton's to fix)"  # marks a later step's problem only the skeleton author can fix
 _CELL = re.compile(r"(?<!\\)\|")
 _NONE = ("", "-")
 _BODY = ast.dump(ast.parse("...").body[0])

@@ -394,6 +394,8 @@ def _cmd_move(cfg: config.Config, args: argparse.Namespace) -> int:
         text=args.text,
         owner_words=args.owner_words or "",
     )
+    if args.kind in moves.STOPS:  # the task stops: its open skeleton moves would run first
+        moves.supersede(cfg, args.task_id, (skeletonstage.KIND, skeletonstage.REVIEW), move_id)
     print(f"{args.task_id}: moved to {args.to} as {move_id}")
     return 0
 
@@ -649,6 +651,8 @@ def _cmd_skeleton_draft(cfg: config.Config, args: argparse.Namespace) -> int:
         fresh=not review and args.fresh,
         **({"steps": args.steps} if not review and args.steps else {}),
     )
+    task = skeletonstage.task(args.scope)
+    moves.supersede(cfg, task, (skeletonstage.KIND, skeletonstage.REVIEW), move_id)
     print(f"skeleton {args.scope}: moved to {cfg.skeleton.author} as {move_id}")
     return 0
 

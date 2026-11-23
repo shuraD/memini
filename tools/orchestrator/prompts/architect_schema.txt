@@ -21,7 +21,7 @@ $feedback
 The table between the schema-census markers, one row per item:
 | Item | Source | What it is for | Card | Old reader / writer | New reader | New writer | Reader kind | Verdict |
 - You fill only three cells of each row: What it is for, Card, Reader kind. Item, Source, Old reader / writer, New reader, New writer and Verdict are the machine's: it writes them again after your run.
-- Never drop, merge or split a row: one row per item, one item per Item cell. The machine refuses a table whose items differ from its census.
+- Never drop, merge or split a row: one row per item, one item per Item cell. The machine refuses a table whose items differ from its census. A row old-only:<label> is the machine's group of the items only the old code knows for one label (they are listed in its Old reader / writer cell and in the census list); an item <label>.* records an old write of properties chosen at run time (SET x += $map).
 - What it is for: one plain sentence, what the item does for a flow, with its evidence (the old-code file and line, or the card).
 - Card: the id of the card line of this scope that needs the item, or a ticket id; when only an open owner decision can settle it, its id (D-<n>): the verdict is then WAITING. A row without a card is refused.
 - Reader kind of the new readers: decides (it changes what the flow does), answers (it is in what the flow returns), or reports (it only counts or prints the item). Write - when there is no new reader.

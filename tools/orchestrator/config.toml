@@ -251,6 +251,10 @@ auto_steps = true
 stats_document = "STATS-{scope}.md"
 # the rules prompts the single run follows for the documents after the skeleton (steps empty)
 single_run_rules = ["rules_schema_proof", "rules_library", "rules_reuse"]
+heartbeat_min = 3             # a running agent logs a heartbeat ops row this often (0: never)
+# interface kinds ([inventory.interfaces]) whose top callers the stats count together; the rest
+# are "other"
+interface_groups = { MCP = ["tool", "resource"] }
 
 # What each number of the stats summary means, by its name; a family (its first words) gives
 # {value} the rest of the name. Every number is counted from table rows, never from words.
@@ -259,6 +263,7 @@ single_run_rules = ["rules_schema_proof", "rules_library", "rules_reuse"]
 "Files" = "distinct files the function rows name"
 "Cards covered" = "distinct card ids the function rows serve"
 "Top callers" = "function rows that name themselves as their top caller"
+"Top callers serving" = "top callers whose function serves an interface of group {value} of the interface scan of the repository and the old code (other: no group)"
 "Functions with no card" = "function rows with no card id"
 "Functionality verdict" = "function rows whose Note gives the verdict {value}"
 "Schema item rows" = "item rows of the schema usage document"
@@ -329,6 +334,16 @@ store = "neo4j"                         # the [inventory.stores] entry asked for
 writer_clauses = ["CREATE", "MERGE", "SET", "DELETE", "REMOVE"]
 reader_clauses = ["MATCH", "WHERE", "RETURN", "WITH", "ORDER BY"]
 decision = "D-[0-9A-Za-z]+"             # an open decision's id in a Card cell: WAITING <id>
+# an owner (label or type) with this many items only the old code knows (none declared by the
+# skeleton) gets one row old-only:<owner> instead of one row each; 0 = never
+group_old_only = 3
+# the old code's labels and types under their names in the new schema (full-match patterns),
+# read from the old engine's query strings and config/graph_schema.yaml
+[schema_census.renames]
+MemoryUnit = "Entity"
+ArchRAG_Artifact = "Artifact"
+"ArchRAG_Community(_L[0-9]+)?" = "Community"
+SEMANTIC_SIMILAR = "SIMILAR"
 
 # The capability inventory (`inventory`, `inventory-check`; owner 2026-11-22): what the project's
 # environment, the standard library and the data stores provide, written to
@@ -506,7 +521,7 @@ audit = [
 architect = [
   "claude", "-p", "--settings", "{settings}", "--setting-sources", "",
   "--strict-mcp-config", "--permission-mode", "dontAsk", "--permission-prompts", "none",
-  "--allowedTools", "Read,Glob,Grep,Edit,Write,Bash(uv run python -m tools.orchestrator skeleton-check *),Bash(uv run python -m tools.orchestrator inventory-check *)",
+  "--allowedTools", "Read,Glob,Grep,Edit,Write,Bash(uv run python -m tools.orchestrator skeleton-check *),Bash(uv run python -m tools.orchestrator inventory-check *),Bash(uv run python -m tools.orchestrator docs-check *)",
   "--no-session-persistence", "--output-format", "json", "--max-budget-usd", "{max_budget_usd}",
 ]
 

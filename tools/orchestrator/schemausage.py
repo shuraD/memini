@@ -3,8 +3,12 @@
 ``schema-census`` (machine, no model call) builds the item list from the union of the schema
 files of ``[schema_census] files``, the live store's census (``[inventory.stores.<store>]
 census``, read-only, only on a local host; skipped with a note when it cannot be asked) and the
-old code's query strings (``cypherscan``). An item the skeleton declares in a Reads or Writes
-cell and no source knows is added with the source ``new``. The list is kept in
+old code's query strings (``cypherscan``; an old label or type under its new name from
+``[schema_census] renames``). An item the skeleton declares in a Reads or Writes cell and no
+source knows is added with the source ``new``, unless the old code writes its owner's properties
+at run time (``<owner>.*``): it then has that writer. An owner with ``group_old_only`` items or
+more that only the old code knows and the skeleton does not declare gets one row
+``old-only:<owner>`` for them (its members are kept in the census file). The list is kept in
 ``<state_dir>/schema-census/<scope>.json`` and written as the machine section of the schema
 document, one row per item:
 
@@ -65,6 +69,10 @@ class Item:
     sources: list[str] = field(default_factory=list)
     old_writers: list[str] = field(default_factory=list)
     old_readers: list[str] = field(default_factory=list)
+    members: list[str] = field(default_factory=list)  # the items of a group row
+
+
+GROUP = "old-only:"  # the item name of a group of old-only items: old-only:<owner>
 
 
 def _add(items: dict[str, Item], name: str, kind: str, source: str) -> Item:
@@ -146,19 +154,43 @@ def census(
         c = cfg.census
         uses = cypherscan.scan(old, cfg.skeleton.old_code_skip, c.writer_clauses, c.reader_clauses)
         for name, u in uses.items():
-            item = _add(items, name, u.kind, "old")
-            item.old_writers += u.writers
-            item.old_readers += u.readers
+            item = _add(items, cypherscan.rename(name, c.renames), u.kind, "old")
+            item.old_writers += [w for w in u.writers if w not in item.old_writers]
+            item.old_readers += [w for w in u.readers if w not in item.old_readers]
         notes.append(f"old code {old}: {len(uses)} items in its query strings")
     else:
         notes.append("old code: none")
     for r in rows:
         for name in (*r.reads, *r.writes):
             if name not in items and name.partition("=")[0] not in items:
-                _add(items, name, "declared", "new")
+                dynamic = items.get(f"{name.partition('.')[0]}.{cypherscan.DYNAMIC}")
+                if dynamic is None or "." not in name:
+                    _add(items, name, "declared", "new")
+                    continue
+                item = _add(items, name, dynamic.kind, "old")
+                item.old_writers += dynamic.old_writers
+    named = {n.partition("=")[0] for r in rows for n in (*r.reads, *r.writes)}
+    _group(items, named, cfg.census.group_old_only)
     for item in items.values():
         item.sources.sort(key=SOURCES.index)
     return dict(sorted(items.items())), notes
+
+
+def _group(items: dict[str, Item], declared_names: set[str], least: int) -> None:
+    """Put the old-only items of each owner with ``least`` of them or more into one group item."""
+    owners: dict[str, list[str]] = {}
+    for name, item in items.items():
+        if item.sources == ["old"] and name.partition("=")[0] not in declared_names:
+            owners.setdefault(re.split(r"[.=]", name)[0], []).append(name)
+    for owner, names in owners.items() if least > 0 else ():
+        if len(names) < least:
+            continue
+        group = Item("group", ["old"], members=sorted(names))
+        for name in names:
+            member = items.pop(name)
+            group.old_writers += [w for w in member.old_writers if w not in group.old_writers]
+            group.old_readers += [w for w in member.old_readers if w not in group.old_readers]
+        items[f"{GROUP}{owner}"] = group
 
 
 def path(cfg: Config, scope: str) -> Path:
@@ -185,6 +217,10 @@ def load(cfg: Config, scope: str) -> tuple[dict[str, Item], list[str]] | None:
 
 def _old(item: Item) -> str:
     cells: list[str] = []
+    if item.members:
+        more = len(item.members) - _SHOWN
+        shown = ", ".join(item.members[:_SHOWN]) + (f" +{more} more" if more > 0 else "")
+        cells.append(f"{len(item.members)} items: {shown}")
     for tag, uses in (("W", item.old_writers), ("R", item.old_readers)):
         cells += [f"{tag} {u}" for u in uses[:_SHOWN]]
         cells += [f"{tag} +{len(uses) - _SHOWN} more"] if len(uses) > _SHOWN else []
@@ -362,7 +398,9 @@ def _row_problems(
         )
     if want_verdict == ADD:
         if not readers:
-            found.append(f"{where}: ADD needs a new reader (a skeleton row that reads it)")
+            found.append(
+                f"{where}: ADD needs a new reader (a skeleton row that reads it) {skeleton.OWNED}"
+            )
         notes = [m[1] for cell in row.values() if (m := _CLOSEST.search(cell))]
         named = [c.strip() for note in notes for c in note.split(",")]
         existing = [c for c in named if c in items and items[c].sources != ["new"]]

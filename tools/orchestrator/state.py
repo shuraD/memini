@@ -11,6 +11,8 @@ import contextlib
 import fcntl
 import json
 import shlex
+import threading
+import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -288,3 +290,35 @@ def ops_log(cfg: Config, task_id: str, action: str, reason: str, **details: obje
         cfg.state_dir.mkdir(parents=True, exist_ok=True)
         with (cfg.state_dir / OPS_LEDGER).open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+@contextlib.contextmanager
+def heartbeat(
+    cfg: Config, task_id: str, what: str, every_min: float, **details: object
+) -> Iterator[None]:
+    """Append an ``agent_heartbeat`` ops row every ``every_min`` minutes while the block runs.
+
+    Each row says ``what`` runs and for how many minutes, so ``log`` shows a long agent run is
+    alive; the cost is not known before the run ends (``cost_usd`` null). 0 writes none.
+    """
+    if every_min <= 0:
+        yield
+        return
+    stop = threading.Event()
+    started = time.monotonic()
+
+    def beat() -> None:
+        while not stop.wait(every_min * 60):
+            minutes = round((time.monotonic() - started) / 60, 1)
+            reason = f"{what}: running for {minutes} min, cost so far not known"
+            ops_log(
+                cfg, task_id, "agent_heartbeat", reason, minutes=minutes, cost_usd=None, **details
+            )
+
+    thread = threading.Thread(target=beat, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join()

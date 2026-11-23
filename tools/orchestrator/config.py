@@ -139,6 +139,9 @@ class Skeleton:
     # with {value} for the rest of the name, e.g. "Schema verdict" for "Schema verdict KEEP")
     stats: Mapping[str, str] = dataclasses.field(default_factory=dict)
     single_run_rules: tuple[str, ...] = ()  # rules prompt files the single run follows
+    heartbeat_min: float = 3.0  # an agent run logs a heartbeat row this often (0: never)
+    # interface kinds ([inventory.interfaces]) counted together in the stats, by group name
+    interface_groups: Mapping[str, tuple[str, ...]] = dataclasses.field(default_factory=dict)
 
     def doc(self, kind: str, scope: str) -> Path:
         """Return the path of the document of ``kind`` for ``scope``."""
@@ -195,6 +198,9 @@ class Census:
     writer_clauses: tuple[str, ...] = ()  # an old query clause after which a name is written
     reader_clauses: tuple[str, ...] = ()  # an old query clause after which a name is read
     decision: str = ""  # the pattern of an open decision's id in a Card cell (WAITING <id>)
+    # old label or type (a full-match pattern) -> its name in the new schema
+    renames: Mapping[str, str] = dataclasses.field(default_factory=dict)
+    group_old_only: int = 0  # an owner with this many old-only items gets one row (0: never)
 
 
 @dataclass(frozen=True)
@@ -553,6 +559,10 @@ def _skeleton(
         stats_document=str(raw.get("stats_document") or "STATS-{scope}.md"),
         stats={str(k): str(v) for k, v in raw.get("stats", {}).items()},
         single_run_rules=_strs(raw, "single_run_rules"),
+        heartbeat_min=float(raw.get("heartbeat_min", 3)),
+        interface_groups={
+            str(k): tuple(str(x) for x in v) for k, v in raw.get("interface_groups", {}).items()
+        },
     )
     for role in (out.author, out.reviewer):
         if role not in roles:
@@ -617,6 +627,8 @@ def _census(repo: Path, raw: Mapping[str, Any], documents: Mapping[str, str]) ->
         writer_clauses=_strs(raw, "writer_clauses"),
         reader_clauses=_strs(raw, "reader_clauses"),
         decision=str(raw.get("decision", "")),
+        renames={str(k): str(v) for k, v in raw.get("renames", {}).items()},
+        group_old_only=int(raw.get("group_old_only", 0)),
     )
     if out.document not in documents:
         msg = f"[schema_census] document {out.document!r} is not a [skeleton] documents kind"

@@ -19,6 +19,7 @@ Every step writes an ops-ledger row.
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import hashlib
 import json
@@ -111,27 +112,33 @@ def digest(cfg: Config, scope: str) -> str:
     return hashlib.sha256(cfg.skeleton.doc(KIND, scope).read_bytes()).hexdigest()
 
 
-VERDICT = re.compile(r"\b(REUSE|EXTEND|NEW)\b")
+VERDICT = re.compile(r"\b(REUSE|EXTEND|PORT|NEW)\b")
+PORT = re.compile(r"\bPORT\s+`?([\w./-]+\.py):([A-Za-z_][\w.]*)")  # PORT <old file:function>
 ENTRY_TABLE = ("Entry point", "Function", "Top caller row")
 OLD_TABLE = ("Old command", "Top caller row", "Why")
+LATER = "not in this version"  # an old command table's Top caller row cell: not built now
 
 
-def method_problems(cfg: Config, doc: Path, rows: Sequence[skeleton.Row]) -> list[str]:
+def method_problems(
+    cfg: Config, doc: Path, rows: Sequence[skeleton.Row], scope_text: str | None = None
+) -> list[str]:
     """Return where the document breaks the architect's method (each names its row or entry).
 
     Once the inventory is built: every Note starts with its functionality line and gives a
-    verdict REUSE, EXTEND or NEW, and an inventory entry a Note cites exists. Always: every entry
-    point of the repository is in the entry point table or is a top caller, and every command of
-    the old code has a top caller of its own (``old_command_problems``).
+    verdict REUSE, EXTEND, PORT or NEW, and an inventory entry a Note cites exists. Always: a
+    PORT names a function of the old code (``port_problems``), every entry point of the
+    repository is in the entry point table or is a top caller, and every command of the old code
+    the scope needs has a top caller of its own (``old_command_problems``; ``scope_text``).
     """
-    found: list[str] = []
+    found: list[str] = port_problems(cfg, rows)
     inv = inventory.load(cfg) or {}
     for r in rows if inv else ():
         where = f"line {r.line} {r.label}"
         verdict = VERDICT.search(r.note)
         if not verdict or not re.search(r"\w", r.note[: verdict.start()]):
             found.append(
-                f"{where}: the Note needs its functionality line first, then REUSE, EXTEND or NEW"
+                f"{where}: the Note needs its functionality line first, "
+                "then REUSE, EXTEND, PORT or NEW"
             )
         found += [
             f"{where}: cites {c}, which is not in the inventory"
@@ -147,18 +154,70 @@ def method_problems(cfg: Config, doc: Path, rows: Sequence[skeleton.Row]) -> lis
             found.append(
                 f"entry point {name} ({at}) is neither in the entry point table nor a top caller"
             )
-    return found + old_command_problems(cfg, doc, rows)
+    return found + old_command_problems(cfg, doc, rows, scope_text)
 
 
-def old_command_problems(cfg: Config, doc: Path, rows: Sequence[skeleton.Row]) -> list[str]:
-    """Return the old code's commands that have no top caller of their own in the document.
+def _defined(path: Path) -> set[str]:
+    """Return the names of the functions and classes a Python file defines (none: unreadable)."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
+        return set()
+    kinds = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+    return {n.name for n in ast.walk(tree) if isinstance(n, kinds)}
+
+
+def port_problems(cfg: Config, rows: Sequence[skeleton.Row]) -> list[str]:
+    """Return the PORT verdicts that name no function of the old code (``[skeleton] old_code``).
+
+    A PORT brings a functionality of the old code over: ``PORT <file>:<function>``, the file
+    relative to the old code. Nothing is checked when old_code is no folder.
+    """
+    old = cfg.skeleton.old_code
+    if old is None or not old.is_dir():
+        return []
+    found: list[str] = []
+    for r in rows:
+        where = f"line {r.line} {r.label}"
+        cited = list(PORT.finditer(r.note))
+        if re.search(r"\bPORT\b", r.note) and not cited:
+            found.append(f"{where}: PORT needs the old function it ports: PORT <file>:<name>")
+        for m in cited:
+            if m[2].split(".")[-1] not in _defined(old / m[1]):
+                found.append(f"{where}: PORT cites {m[1]}:{m[2]}, which is not in the old code")
+    return found
+
+
+def card_evidence(cfg: Config, scope: str, cards: Sequence[str]) -> str | None:
+    """Return the scope's card lines with their old-code evidence (None: no card is known)."""
+    ids = [c for c, v in _versions(cfg, scope, cards).items() if v == scope]
+    try:
+        text = enqueue.card_text(cfg, " ".join(ids))[1] if ids else ""
+    except KeyError:  # a card id of no capability file
+        text = ""
+    return text or None
+
+
+def _needed(name: str, text: str | None) -> bool:
+    """Return True when the scope needs the old command ``name`` (no scope text: every one)."""
+    spelled = {name, name.replace("-", "_"), name.replace("_", "-")}
+    return text is None or any(
+        re.search(rf"(?<![A-Za-z0-9]){re.escape(n)}(?![A-Za-z0-9])", text) for n in spelled
+    )
+
+
+def old_command_problems(
+    cfg: Config, doc: Path, rows: Sequence[skeleton.Row], scope_text: str | None = None
+) -> list[str]:
+    """Return the old code's commands the scope needs that have no top caller of their own.
 
     The commands are the entry points of ``[skeleton] old_code`` (``inventory.entry_points``):
     its packaging scripts and every interface of every kind (CLI sub-commands, MCP tools ...) in
-    its whole tree, minus ``old_code_skip``. A command is served by a top caller whose function
-    has its name (dashes as underscores) or ends in ``_<name>``, or by a row of the old command
-    table that names a top caller row and gives the reason. Nothing is checked when old_code is
-    no folder.
+    its whole tree, minus ``old_code_skip``. With ``scope_text`` (the scope's card lines and
+    their evidence) only a command it names is checked. A command is served by a top caller
+    whose function has its name (dashes as underscores) or ends in ``_<name>``, or by a row of
+    the old command table that names a top caller row, or ``not in this version``, and gives the
+    reason. Nothing is checked when old_code is no folder.
     """
     old = cfg.skeleton.old_code
     if old is None or not old.is_dir():
@@ -175,10 +234,14 @@ def old_command_problems(cfg: Config, doc: Path, rows: Sequence[skeleton.Row]) -
     found: list[str] = []
     for name, at in inventory.entry_points(cfg, old, cfg.skeleton.old_code_skip).items():
         own = name.replace("-", "_")
-        if any(f == own or f.endswith(f"_{own}") for f in tops.values()):
+        if not _needed(name, scope_text) or any(
+            f == own or f.endswith(f"_{own}") for f in tops.values()
+        ):
             continue
         row_id, why = table.get(name, ("", ""))
         where = f"old command {name} ({at})"
+        if row_id.casefold() == LATER and why:
+            continue
         if not row_id:
             found.append(
                 f"{where} has no top caller of its own and no row in the old command table "
@@ -222,7 +285,7 @@ def check(
     differs = skeleton.compare(rows, source(cfg.repo, cfg.main_branch))
     problems += [f"card {c} has no function" for c in report.missing]
     problems += report.problems
-    problems += method_problems(cfg, sk.doc(KIND, scope), rows)
+    problems += method_problems(cfg, sk.doc(KIND, scope), rows, card_evidence(cfg, scope, cards))
     problems += skeleton.unexplained(rows, differs, built=False)
     if sk.steps:  # the separate steps read the stored items from the rows
         problems += skeleton.rw_problems(rows)
@@ -327,7 +390,7 @@ def _run(
         protected=[],
         deny_read=sk.deny_read,
         bash_roots=[cfg.repo],
-        allow_read=[full.parent],
+        allow_read=[full.parent, schemausage.path(cfg, scope).parent],  # the census file too
     )
     settings_path.write_text(engine.json_text(settings), encoding="utf-8")
     values = _values(cfg, scope, cards, step, own)
@@ -360,13 +423,16 @@ def _run(
         **({"step": step} if step != KIND else {}),
     )
     started = time.monotonic()
-    res = executor_for("local", cfg.env_allow).run(
-        argv,
-        cwd=cfg.repo,
-        stdin=prompt if cfg.engines[name].stdin else None,
-        timeout=limit,
-        pass_env=cfg.engines[name].env,
-    )
+    with state.heartbeat(
+        cfg, task(scope), f"run {n} {step}", sk.heartbeat_min, run=n, step=step, role=sk.author
+    ):
+        res = executor_for("local", cfg.env_allow).run(
+            argv,
+            cwd=cfg.repo,
+            stdin=prompt if cfg.engines[name].stdin else None,
+            timeout=limit,
+            pass_env=cfg.engines[name].env,
+        )
     text, cost = engine.agent_output(res.stdout)
     minutes = round((time.monotonic() - started) / 60, 1)
     state.ops_log(
@@ -417,7 +483,8 @@ def run_step(cfg: Config, scope: str, cards: Sequence[str], step: str) -> list[s
         raise ValueError(msg)
     rows, found = gate(cfg, scope, cards)
     if found:
-        return [f"the skeleton of {scope} fails its check, {step} waits for it", *found]
+        head = f"the skeleton of {scope} fails its check, {step} waits for it"
+        return [f"{p} {skeleton.OWNED}" for p in (head, *found)]
     known = known_ids(cfg, scope, cards)
     if not st.prompt:
         skeletonsteps.MACHINE[step](cfg, scope)
@@ -541,17 +608,33 @@ def later_steps(cfg: Config, scope: str, cards: Sequence[str]) -> list[str]:
     """Run the configured steps after the skeleton in order; return every problem left.
 
     A machine step runs once (its document may still lack the cells a later review fills); a
-    step with a prompt whose document fails its check gets one automatic revision. Then the
-    whole stage check runs.
+    step with a prompt whose document fails its check runs again, up to ``max_rounds`` runs,
+    while a problem it can fix is left: problems unchanged after a run, or only the skeleton's
+    (``skeleton.OWNED``), stop it. Then the whole stage check runs.
     """
     left: list[str] = []
     for name in cfg.skeleton.steps:
         found = run_step(cfg, scope, cards, name)
-        if found and cfg.skeleton.step[name].prompt:
-            found = run_step(cfg, scope, cards, name)
-            left += found
+        for _ in range(cfg.max_rounds - 1) if cfg.skeleton.step[name].prompt else ():
+            if all(skeleton.OWNED in p for p in found):
+                break
+            again = run_step(cfg, scope, cards, name)
+            unchanged, found = again == found, again
+            if unchanged:
+                break
+        left += found if cfg.skeleton.step[name].prompt else []
         stats(cfg, scope, cards)
     return list(dict.fromkeys([*check(cfg, scope, cards)[2], *left]))
+
+
+def _rounds(cfg: Config, who: str) -> int:
+    """Return the automatic skeleton rounds since a person last spoke (reviewer and author)."""
+    asked = moves.for_task(cfg, who, KIND)
+    sk = cfg.skeleton
+    last_person = max(
+        (i for i, m in enumerate(asked) if m["from"] not in (sk.reviewer, sk.author)), default=-1
+    )
+    return len(asked) - 1 - last_person
 
 
 def draft(cfg: Config, move: moves.Move) -> str:
@@ -616,11 +699,32 @@ def draft(cfg: Config, move: moves.Move) -> str:
             )
     except Exception as exc:  # an open move would repeat the agent run every cycle
         problems = [f"the run failed ({type(exc).__name__}: {exc})"]
+    steps = {"steps": move["payload"]["steps"]} if move["payload"].get("steps") else {}
+    owned = [p for p in problems if skeleton.OWNED in p]
+    if owned and _rounds(cfg, who) < cfg.max_rounds - 1:  # the steps cannot fix these
+        text = "the later steps cannot fix these, fix the skeleton: " + "; ".join(owned)[:1500]
+        state.ops_log(cfg, who, "skeleton_findings", text, round=_rounds(cfg, who) + 1)
+        sent = moves.post(
+            cfg,
+            who,
+            sender=sk.author,
+            to=sk.author,
+            kind=KIND,
+            text=text,
+            scope=scope,
+            cards=cards,
+            comments=True,
+            **steps,
+        )
+        moves.supersede(cfg, who, (KIND,), sent, keep=[move["id"]])
+        problems = [p for p in problems if p not in owned]
+        if not problems:
+            return f"sent back to {sk.author}: {text}"
     if problems:
         found = "; ".join(problems)[:1500]
         vprnd._escalate(cfg, {**move, "text": f"the skeleton of {scope} fails its check: {found}"})
         return f"check failed: {found}"
-    moves.post(
+    sent = moves.post(
         cfg,
         who,
         sender=sk.author,
@@ -629,8 +733,9 @@ def draft(cfg: Config, move: moves.Move) -> str:
         text=f"judge the skeleton of {scope} against its cards ({_size(rows)}, check ok)",
         scope=scope,
         cards=cards,
-        **({"steps": move["payload"]["steps"]} if move["payload"].get("steps") else {}),
+        **steps,
     )
+    moves.supersede(cfg, who, (REVIEW,), sent)
     return f"drafted: {_size(rows)}; check ok; sent to {sk.reviewer}"
 
 
@@ -690,16 +795,14 @@ def review(cfg: Config, move: moves.Move) -> str:
         )
         return "ok"
     text = "; ".join(findings)[:1500]
-    asked = moves.for_task(cfg, who, KIND)
-    last_person = max((i for i, m in enumerate(asked) if m["from"] != sk.reviewer), default=-1)
-    automatic = len(asked) - 1 - last_person  # the reviewer's rounds since a person last spoke
+    automatic = _rounds(cfg, who)  # the automatic rounds since a person last spoke
     state.ops_log(cfg, who, "skeleton_findings", text, round=automatic + 1)
     if automatic >= cfg.max_rounds - 1:
         vprnd._escalate(
             cfg, {**move, "text": f"the skeleton of {scope} is at its round limit: {text}"}
         )
         return f"escalated to the owner at the round limit: {text}"
-    moves.post(
+    sent = moves.post(
         cfg,
         who,
         sender=sk.reviewer,
@@ -709,7 +812,9 @@ def review(cfg: Config, move: moves.Move) -> str:
         scope=scope,
         cards=cards,
         comments=True,
+        **({"steps": move["payload"]["steps"]} if move["payload"].get("steps") else {}),
     )
+    moves.supersede(cfg, who, (KIND,), sent)
     return f"findings: {text}"
 
 

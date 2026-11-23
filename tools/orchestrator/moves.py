@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -21,6 +21,8 @@ from tools.orchestrator.config import Config
 MOVES = "moves.jsonl"
 MODES = "modes.json"
 AUTONOMOUS, SUPERVISED = "autonomous", "supervised"
+STOPS = ("tool", "stop")  # a move of these kinds stops the task's other work (``supersede``)
+SUPERSEDED = "superseded"  # the status of an open move a newer one replaced
 Move = dict[str, Any]
 Handler = Callable[[Config, Move], str]
 
@@ -108,6 +110,35 @@ def for_task(cfg: Config, task: str, kind: str) -> list[Move]:
     return [r for r in _read(cfg) if r["task"] == task and r["kind"] == kind]
 
 
+def supersede(
+    cfg: Config, task: str, kinds: Sequence[str], by: str, keep: Sequence[str] = ()
+) -> list[str]:
+    """Close the open moves of ``kinds`` for ``task`` but ``by`` and ``keep``; return their ids.
+
+    Nothing is deleted: each gets the status ``superseded`` and the id of the move that replaced
+    it, and an ops-ledger row. A runner serves the oldest open move first, so an older open move
+    would otherwise run before the newer one.
+    """
+    with state.locked(cfg.state_dir / "moves.lock"):
+        rows = _read(cfg)
+        old = [
+            r
+            for r in rows
+            if r["task"] == task
+            and r["kind"] in kinds
+            and r["status"] == "open"
+            and r["id"] not in (by, *keep)
+        ]
+        done_at = datetime.now(UTC).isoformat(timespec="seconds")
+        for r in old:
+            r.update(status=SUPERSEDED, result=f"superseded by {by}", by=by, done_at=done_at)
+        if old:
+            _write(cfg, rows)
+    for r in old:
+        state.ops_log(cfg, task, "move_superseded", f"{r['id']} superseded by {by}", move=r["id"])
+    return [str(r["id"]) for r in old]
+
+
 def get(cfg: Config, move_id: str) -> Move:
     """Return the move ``move_id`` (KeyError when unknown)."""
     for row in _read(cfg):
@@ -162,6 +193,8 @@ def serve(
     while True:
         batch = [m for m in open_for(cfg, role) if m["kind"] in handlers]
         for move in batch:
+            if get(cfg, move["id"])["status"] != "open":
+                continue  # superseded while an earlier move of the batch ran
             resolve(cfg, move["id"], handlers[move["kind"]](cfg, move), role)
             done += 1
         if once and not batch:
