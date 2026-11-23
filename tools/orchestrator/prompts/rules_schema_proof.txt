@@ -1,0 +1,9 @@
+The schema usage proof: $doc_schema
+- The rule: every stored item has a writer and a reader. An item that is written and never read is fixed one of two ways: the reading functionality is added, or the item is removed.
+- One row per property of each kind of record: the same property on two kinds of record is two rows.
+- A reader that only counts or prints the item (a report, a statistics command) is not a use: give the item a flow that changes an answer, or mark it REMOVE.
+- Before an ADD, check whether an item already declared carries the same meaning; when one does, give that item a reader (ADD-READER) instead of adding a new one. List the 3 closest existing items and write for each 'same' or 'different because ...'.
+- Each stored item row names its writer row id, its reader row ids, each reader's top caller and the reader's kind: decides (it changes what the flow does), answers (it is in what the flow returns) or only reports. An item whose readers only report is REMOVE or gets a real reader.
+- One row for every item the data schema declares (every kind of record, every kind of link between records, every field), and one row for every item the skeleton proposes to add: the item, the skeleton row that writes it and the row that reads it (by row id), the entry points that need it, where the old code used it (file and line), and a verdict.
+- Verdicts: KEEP (it has a writer and a reader), ADD-READER (it had none; name the row that now reads it, and say so in that row's Note in the skeleton), REMOVE (nothing used it; say what you checked), ADD (not declared today and a card of the scope needs it; name the card).
+- A summary with the count per verdict, and a list of old data you considered and did not add because no flow of the scope reads it.

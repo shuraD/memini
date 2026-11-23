@@ -40,6 +40,7 @@ from tools.orchestrator import (
     planner,
     schemausage,
     skeleton,
+    skeletonsteps,
     state,
     vprnd,
 )
@@ -48,6 +49,7 @@ from tools.orchestrator.executor import executor_for
 
 KIND = "skeleton"  # to the author: draft the documents, or revise them (the text is the comments)
 REVIEW = "skeleton_review"  # to the reviewer: judge the skeleton against the cards
+PROMPT = "architect_skeleton"  # the skeleton draft's prompt file
 ENGINE_ROLE = "architect"  # the engine command of the author's run (config: engines.<name>)
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -178,15 +180,18 @@ def old_command_problems(cfg: Config, doc: Path, rows: Sequence[skeleton.Row]) -
 
 
 def check(
-    cfg: Config, scope: str, cards: Sequence[str]
+    cfg: Config, scope: str, cards: Sequence[str], *, documents: bool = True
 ) -> tuple[list[skeleton.Row], skeleton.Report | None, list[str]]:
     """Run the machine check; return the rows, the report and every problem (none: it passes).
 
     A problem is a document that is not written, a card with no function, an inconsistent row,
     or existing code that differs from its row (a planned file is not expected in the code yet).
+    With ``[skeleton] steps`` the rows must declare their Reads and Writes, and the documents of
+    the steps get their checks; ``documents=False`` checks the skeleton document alone.
     """
     sk = cfg.skeleton
-    absent = [p for p in (sk.doc(k, scope) for k in sk.documents) if not p.is_file()]
+    kinds = list(sk.documents) if documents else [KIND]
+    absent = [p for p in (sk.doc(k, scope) for k in kinds) if not p.is_file()]
     problems = [f"{p.name} is not written" for p in absent]
     if sk.doc(KIND, scope) in absent:
         return [], None, problems
@@ -204,7 +209,8 @@ def check(
     problems += skeleton.unexplained(rows, differs, built=False)
     if sk.steps:  # the separate steps read the stored items from the rows
         problems += skeleton.rw_problems(rows)
-        problems += schemausage.problems(cfg, scope, rows, known_ids(cfg, scope, cards))
+        if documents:
+            problems += skeletonsteps.problems(cfg, scope, rows, known_ids(cfg, scope, cards))
     return rows, report, problems
 
 
@@ -225,13 +231,16 @@ def kpi(cfg: Config) -> str:
 
 
 # ------------------------------------------------------------------ step 2: the author
-def _run(cfg: Config, scope: str, cards: Sequence[str], feedback: str) -> list[str]:
-    """Run the author's agent once; return the problems of the run itself.
+def _run(
+    cfg: Config, scope: str, cards: Sequence[str], feedback: str, step: str = KIND
+) -> list[str]:
+    """Run the author's agent once for ``step``; return the problems of the run itself.
 
-    The agent's working directory is the repository (so it can run the read-only check); the
-    guard hook lets it write only the scope's documents, read nothing private, and name only
-    paths of the repository and the documents in a shell command. A change to the repository's
-    files is a problem.
+    ``step`` is the skeleton draft or a later step with a prompt. The agent's working directory
+    is the repository (so it can run the read-only check); the guard hook lets it write only the
+    step's documents (the skeleton draft: every document, or only the skeleton when later steps
+    write the others), read nothing private, and name only paths of the repository and the
+    documents in a shell command. A change to the repository's files is a problem.
     """
     sk = cfg.skeleton
     name = engine.pick_engines(cfg, None)["qa"]
@@ -242,6 +251,13 @@ def _run(cfg: Config, scope: str, cards: Sequence[str], feedback: str) -> list[s
     run_dir.mkdir(parents=True, exist_ok=True)
     n = len(list(run_dir.glob("*-settings.json"))) + 1
     docs = {k: sk.doc(k, scope) for k in sk.documents}
+    if step == KIND:
+        prompt_name, budget, timeout = PROMPT, sk.budget_usd, sk.timeout_s
+        own = [KIND] if sk.steps else list(sk.documents)
+    else:
+        st = sk.step[step]
+        prompt_name, own = st.prompt, [st.document]
+        budget, timeout = st.budget_usd or sk.budget_usd, st.timeout_s or sk.timeout_s
     sk.dir.mkdir(parents=True, exist_ok=True)
     inventory.ensure(cfg, os.environ)  # the architect cites what the environment provides
     full, summary = inventory.paths(cfg)
@@ -249,7 +265,7 @@ def _run(cfg: Config, scope: str, cards: Sequence[str], feedback: str) -> list[s
     settings = engine.settings(
         cfg,
         sk.dir,
-        writable=[p.relative_to(sk.dir).as_posix() for p in docs.values()],
+        writable=[docs[k].relative_to(sk.dir).as_posix() for k in own],
         guard_config=run_dir / f"{n:02d}-guard.json",
         protected=[],
         deny_read=sk.deny_read,
@@ -257,46 +273,60 @@ def _run(cfg: Config, scope: str, cards: Sequence[str], feedback: str) -> list[s
         allow_read=[full.parent],
     )
     settings_path.write_text(engine.json_text(settings), encoding="utf-8")
-    argv_check = ["uv", "run", "python", "-m", "tools.orchestrator", "skeleton-check", scope]
+    command = ["uv", "run", "python", "-m", "tools.orchestrator"]
+    argv_check = [*command, "skeleton-check", scope]
     argv_check += ["--doc", str(docs[KIND]), "--repo"]
     argv_check += ["--cards", ",".join(cards)] if cards else []
-    argv_names = ["uv", "run", "python", "-m", "tools.orchestrator", "inventory-check"]
+    if step != KIND:
+        argv_check = [*command, "docs-check", scope, "--step", step]
+        argv_check += ["--cards", ",".join(cards)] if cards else []
+    argv_names = [*command, "inventory-check"]
     argv_names += ["--names-from", str(docs[KIND])]
-    prompt = engine.render(
-        cfg,
-        "architect_skeleton",
-        scope=scope,
-        cards=", ".join(cards) or f"every card line of the section {scope} of the Version file",
-        mode="revise the documents" if docs[KIND].is_file() else "the first draft",
-        version_file=str(cfg.version_file),
-        cards_dir=str(cfg.cards_dir),
-        inventories=str(sk.inventories),
-        old_code=str(sk.old_code or "none"),
-        repo=str(cfg.repo),
-        kpi=kpi(cfg),
-        inventory=str(full),
-        inventory_summary=str(summary),
-        documents="\n".join(f"- {p}" for p in docs.values()),
-        feedback=feedback,
-        check_command=" ".join(argv_check)
-        + "  (before the stubs exist, a planned file or function reported as missing is expected)",
-        names_command=" ".join(argv_names),
+    values = {
+        "scope": scope,
+        "cards": ", ".join(cards) or f"every card line of the section {scope} of the Version file",
+        "mode": "revise the documents" if docs[own[0]].is_file() else "the first draft",
+        "version_file": str(cfg.version_file),
+        "cards_dir": str(cfg.cards_dir),
+        "inventories": str(sk.inventories),
+        "old_code": str(sk.old_code or "none"),
+        "repo": str(cfg.repo),
+        "kpi": kpi(cfg),
+        "inventory": str(full),
+        "inventory_summary": str(summary),
+        "documents": "\n".join(f"- {docs[k]}" for k in own),
+        "doc": str(docs[own[0]]),
+        "census": str(schemausage.path(cfg, scope)),
+        "feedback": feedback,
+        "check_command": " ".join(argv_check)
+        + (
+            "  (before the stubs exist, a planned file or function reported as missing is expected)"
+            if step == KIND
+            else ""
+        ),
+        "names_command": " ".join(argv_names),
         **{f"doc_{k}": str(p) for k, p in docs.items()},
-    )
-    run_cfg = dataclasses.replace(cfg, max_budget_usd=sk.budget_usd or cfg.max_budget_usd)
+    }
+    rules = sk.step[step].rules if step != KIND else ""
+    values["rules"] = engine.render(cfg, rules, **values).strip() if rules else ""
+    values["document_rules"] = skeletonsteps.document_rules(cfg, values)
+    prompt = engine.render(cfg, prompt_name, **values)
+    run_cfg = dataclasses.replace(cfg, max_budget_usd=budget or cfg.max_budget_usd)
     argv = engine.command(
         run_cfg, name, ENGINE_ROLE, workdir=cfg.repo, settings=settings_path, prompt=prompt
     )
     before = gitops.out(cfg.repo, "status", "--porcelain")
-    limit = sk.timeout_s or cfg.engine_timeout_s
+    limit = timeout or cfg.engine_timeout_s
+    which = "" if step == KIND else f" {step}"
     state.ops_log(
         cfg,
         task(scope),
         "agent_started",
-        f"run {n}: {sk.author} ({name}), time limit {limit // 60} min",
+        f"run {n}{which}: {sk.author} ({name}), time limit {limit // 60} min",
         run=n,
         role=sk.author,
         limit_min=limit // 60,
+        **({"step": step} if step != KIND else {}),
     )
     started = time.monotonic()
     res = executor_for("local", cfg.env_allow).run(
@@ -324,6 +354,53 @@ def _run(cfg: Config, scope: str, cards: Sequence[str], feedback: str) -> list[s
     if gitops.out(cfg.repo, "status", "--porcelain") != before:
         return ["the run changed files of the repository: it may write only its documents"]
     return []
+
+
+def run_step(cfg: Config, scope: str, cards: Sequence[str], step: str) -> list[str]:
+    """Run one step after the skeleton draft alone; return its document's problems (none: ok).
+
+    It runs only once the skeleton passes its own check with Reads and Writes declared. A
+    machine step writes its document; a step with a prompt runs the author's agent on the
+    current documents (told the current check output), then the machine writes its own cells
+    of that document again.
+    """
+    sk = cfg.skeleton
+    if step not in sk.step:
+        msg = f"no [skeleton.step.{step}] table"
+        raise ValueError(msg)
+    st = sk.step[step]
+    if (not st.prompt and step not in skeletonsteps.MACHINE) or (
+        st.check and st.check not in skeletonsteps.CHECKS
+    ):
+        msg = f"[skeleton.step.{step}] names no machine step or no known check"
+        raise ValueError(msg)
+    rows, _, found = check(cfg, scope, cards, documents=False)
+    found += [] if sk.steps else skeleton.rw_problems(rows)
+    if found:
+        return [f"the skeleton of {scope} fails its check, {step} waits for it", *found]
+    known = known_ids(cfg, scope, cards)
+    if not st.prompt:
+        skeletonsteps.MACHINE[step](cfg, scope)
+    else:
+        feedback = "none"
+        if sk.doc(st.document, scope).is_file():
+            now = skeletonsteps.problems(cfg, scope, rows, known, only=[step])
+            feedback = "The machine check now:\n- " + ("\n- ".join(now) or "passes")
+        ran = _run(cfg, scope, cards, feedback, step)
+        if ran:
+            return ran
+        if st.check in skeletonsteps.AFTER:
+            skeletonsteps.AFTER[st.check](cfg, scope, rows)
+    found = skeletonsteps.problems(cfg, scope, rows, known, only=[step])
+    state.ops_log(
+        cfg,
+        task(scope),
+        "skeleton_step",
+        f"{step}: " + ("check ok" if not found else f"check failed ({len(found)})"),
+        step=step,
+        problems=found[:20],
+    )
+    return found
 
 
 def to_history(cfg: Config, scope: str) -> Path | None:

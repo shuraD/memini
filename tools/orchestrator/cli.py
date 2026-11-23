@@ -36,6 +36,7 @@ from tools.orchestrator import (
     schemausage,
     skeleton,
     skeletonstage,
+    skeletonsteps,
     spec,
     specstage,
     stages,
@@ -459,6 +460,31 @@ def _cmd_schema_check(cfg: config.Config, args: argparse.Namespace) -> int:
         cfg, args.scope, rows, skeletonstage.known_ids(cfg, args.scope, cards)
     )
     print(f"schema check {args.scope}: " + ("ok" if not found else f"{len(found)} problems"))
+    print("\n".join(found))
+    return 1 if found else 0
+
+
+def _cmd_step(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Run one step after the skeleton draft alone, on the current documents; print its check."""
+    cards = [c for c in args.cards.split(",") if c] or skeletonstage.scope_cards(cfg, args.scope)
+    found = skeletonstage.run_step(cfg, args.scope, cards, args.cmd)
+    print(f"{args.cmd} {args.scope}: " + ("check ok" if not found else f"{len(found)} problems"))
+    print("\n".join(found))
+    return 1 if found else 0
+
+
+def _cmd_docs_check(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Check the documents the steps after the skeleton write (all of them, or one step's)."""
+    sk = cfg.skeleton
+    cards = [c for c in args.cards.split(",") if c] or skeletonstage.scope_cards(cfg, args.scope)
+    rows, _ = skeleton.read(sk.doc(skeletonstage.KIND, args.scope))
+    only = [args.step] if args.step else list(sk.steps or sk.step)
+    known = skeletonstage.known_ids(cfg, args.scope, cards)
+    found = skeletonsteps.problems(cfg, args.scope, rows, known, only=only)
+    print(
+        f"docs check {args.scope} ({', '.join(only)}): "
+        + ("ok" if not found else f"{len(found)} problems")
+    )
     print("\n".join(found))
     return 1 if found else 0
 
@@ -1107,6 +1133,16 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     )
     sc = add("schema-census", "list every stored item of a scope into its schema document")
     sc.add_argument("scope")
+    for name, text in (
+        ("schema-review", "fill the schema document's purpose, card and reader kind (one run)"),
+    ):
+        st = add(name, text)
+        st.add_argument("scope")
+        st.add_argument("--cards", default="", help="a feature: its card ids, comma separated")
+    dc = add("docs-check", "check the documents of the steps after the skeleton")
+    dc.add_argument("scope")
+    dc.add_argument("--step", help="only the document of this step")
+    dc.add_argument("--cards", default="", help="a feature: its card ids, comma separated")
     sh = add("schema-check", "check a scope's schema document: items, readers, cards, verdicts")
     sh.add_argument("scope")
     sh.add_argument("--cards", default="", help="a feature: its card ids, comma separated")
@@ -1174,6 +1210,8 @@ _COMMANDS = {
     "skeleton-draft": _cmd_skeleton_draft,
     "schema-census": _cmd_schema_census,
     "schema-check": _cmd_schema_check,
+    "schema-review": _cmd_step,
+    "docs-check": _cmd_docs_check,
     "skeleton-review": _cmd_skeleton_draft,
     "skeleton-approve": _cmd_skeleton_approve,
     "skeleton-stub": _cmd_skeleton_approve,

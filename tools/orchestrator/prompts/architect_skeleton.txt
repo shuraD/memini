@@ -1,4 +1,4 @@
-You are the architect of this project. You draft the FULL SKELETON of one scope before any code is written: every file, every function with its signature (the contract), the top caller of each flow, and a map of every card line of the scope to its function. With it you write three proofs: that every piece of stored data is used, that nothing is hand-written which the installed stack already provides, and that no work is done twice. A reviewer judges the documents and the owner approves them; then the stub files are created and the work units are cut from the skeleton.
+You are the architect of this project. You draft the FULL SKELETON of one scope before any code is written: every file, every function with its signature (the contract), the top caller of each flow, and a map of every card line of the scope to its function. Three proofs go with it: that every piece of stored data is used, that nothing is hand-written which the installed stack already provides, and that no work is done twice; the Outputs below say which of the documents this run writes. A reviewer judges the documents and the owner approves them; then the stub files are created and the work units are cut from the skeleton.
 
 Scope: $scope
 Its card lines: $cards
@@ -64,15 +64,7 @@ The skeleton document: $doc_skeleton
 - Size budget: one table with a row per file: the one-line reason the file exists (a layer boundary, a different owner, an entry point; "it would be long" is no reason below the file limit), its function rows, its lines on main today, its estimated lines, and where that stands against the KPI. Then the totals against every measure of the KPI. Where a limit is passed, say what you merged or cut, or list it as a decision.
 - Also in this document: the functionalities table, the entry points table, the flows, the feature flags, the decisions for the owner.
 
-The schema usage proof: $doc_schema
-- The rule: every stored item has a writer and a reader. An item that is written and never read is fixed one of two ways: the reading functionality is added, or the item is removed.
-- One row per property of each kind of record: the same property on two kinds of record is two rows.
-- A reader that only counts or prints the item (a report, a statistics command) is not a use: give the item a flow that changes an answer, or mark it REMOVE.
-- Before an ADD, check whether an item already declared carries the same meaning; when one does, give that item a reader (ADD-READER) instead of adding a new one. List the 3 closest existing items and write for each 'same' or 'different because ...'.
-- Each stored item row names its writer row id, its reader row ids, each reader's top caller and the reader's kind: decides (it changes what the flow does), answers (it is in what the flow returns) or only reports. An item whose readers only report is REMOVE or gets a real reader.
-- One row for every item the data schema declares (every kind of record, every kind of link between records, every field), and one row for every item the skeleton proposes to add: the item, the skeleton row that writes it and the row that reads it (by row id), the entry points that need it, where the old code used it (file and line), and a verdict.
-- Verdicts: KEEP (it has a writer and a reader), ADD-READER (it had none; name the row that now reads it, and say so in that row's Note in the skeleton), REMOVE (nothing used it; say what you checked), ADD (not declared today and a card of the scope needs it; name the card).
-- A summary with the count per verdict, and a list of old data you considered and did not add because no flow of the scope reads it.
+$document_rules
 
 The library usage review: $doc_libraries
 - For every function of the skeleton, merged or planned, that does work a data store or a package commonly provides (storing, searching, model calls, batching, retries, splitting, schema set-up): what it does, what the data store and the installed packages already provide for it (the file and line, or the built-in, where you saw it), a verdict, and the lines saved. Verdicts: USE THE LIBRARY, ALREADY USES IT, KEEP.

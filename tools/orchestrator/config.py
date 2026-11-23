@@ -99,6 +99,18 @@ class Role:
 
 
 @dataclass(frozen=True)
+class Step:
+    """One step after the skeleton draft (``[skeleton.step.<name>]``; the name is its command)."""
+
+    document: str  # the [skeleton] documents kind it alone writes
+    prompt: str = ""  # its prompt file (empty: a machine step)
+    rules: str = ""  # a rules prompt file its prompt includes as $rules
+    check: str = ""  # the machine check of its document (skeletonsteps.CHECKS)
+    budget_usd: str = ""  # its run's budget; empty = [skeleton] budget_usd
+    timeout_s: int = 0  # its run's time limit; 0 = [skeleton] timeout_s
+
+
+@dataclass(frozen=True)
 class Skeleton:
     """The skeleton stage's settings (``[skeleton]``): roles, documents, inputs, limits."""
 
@@ -118,6 +130,8 @@ class Skeleton:
     timeout_s: int = 0
     # the steps that follow the skeleton draft, in order (empty: one run writes every document)
     steps: tuple[str, ...] = ()
+    step: Mapping[str, Step] = dataclasses.field(default_factory=dict)  # by name
+    single_run_rules: tuple[str, ...] = ()  # rules prompt files the single run follows
 
     def doc(self, kind: str, scope: str) -> Path:
         """Return the path of the document of ``kind`` for ``scope``."""
@@ -498,6 +512,15 @@ def _skeleton(
         budget_usd=str(raw.get("budget_usd", "")),
         timeout_s=int(raw.get("timeout_s", 0)),
         steps=_strs(raw, "steps"),
+        step={
+            str(name): Step(
+                document=str(st.get("document", "")),
+                **{k: str(st.get(k, "")) for k in ("prompt", "rules", "check", "budget_usd")},
+                timeout_s=int(st.get("timeout_s", 0)),
+            )
+            for name, st in raw.get("step", {}).items()
+        },
+        single_run_rules=_strs(raw, "single_run_rules"),
     )
     for role in (out.author, out.reviewer):
         if role not in roles:
@@ -505,6 +528,14 @@ def _skeleton(
             raise ConfigError(msg)
     if "skeleton" not in out.documents or any("{scope}" not in p for p in out.documents.values()):
         msg = "[skeleton] documents needs a 'skeleton' entry and {scope} in every pattern"
+        raise ConfigError(msg)
+    for name, st in out.step.items():
+        if st.document not in out.documents or st.document == "skeleton":
+            msg = f"[skeleton.step.{name}] document {st.document!r} is not a later document kind"
+            raise ConfigError(msg)
+    unknown = [s for s in out.steps if s not in out.step]
+    if unknown:
+        msg = f"[skeleton] steps {unknown} have no [skeleton.step.<name>] table"
         raise ConfigError(msg)
     return out
 
