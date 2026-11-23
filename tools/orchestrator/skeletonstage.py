@@ -187,6 +187,8 @@ def check(
     problems += report.problems
     problems += method_problems(cfg, sk.doc(KIND, scope), rows)
     problems += skeleton.unexplained(rows, differs, built=False)
+    if sk.steps:  # the separate steps read the stored items from the rows
+        problems += skeleton.rw_problems(rows)
     return rows, report, problems
 
 

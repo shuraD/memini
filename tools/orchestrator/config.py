@@ -116,6 +116,8 @@ class Skeleton:
     kpi_heading: str = ""
     budget_usd: str = ""
     timeout_s: int = 0
+    # the steps that follow the skeleton draft, in order (empty: one run writes every document)
+    steps: tuple[str, ...] = ()
 
     def doc(self, kind: str, scope: str) -> Path:
         """Return the path of the document of ``kind`` for ``scope``."""
@@ -477,6 +479,7 @@ def _skeleton(
         kpi_heading=str(raw.get("kpi_heading", "")),
         budget_usd=str(raw.get("budget_usd", "")),
         timeout_s=int(raw.get("timeout_s", 0)),
+        steps=_strs(raw, "steps"),
     )
     for role in (out.author, out.reviewer):
         if role not in roles:

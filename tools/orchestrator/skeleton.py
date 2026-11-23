@@ -17,6 +17,13 @@ A table may instead have the header
 where ``Id`` is a short unique id of the row (one token, e.g. ``F012``) and ``Used by`` is the
 comma separated ids of the rows that call the function (``-`` for none: a top caller only).
 
+The full form adds the stored items the function reads and writes (owner 2026-11-23):
+
+    | Id | File | Function | Signature | Cards | Top caller | Used by | Reads | Writes | Note |
+
+each a comma separated list of ``Label``, ``Label.property``, ``REL_TYPE`` or
+``REL_TYPE.property`` (``-`` for none); ``rw_problems`` refuses a row without them.
+
 ``check`` compares the rows with the cards of one version; ``compare`` compares them with code.
 A row whose Note carries ``APPROVED-FIX`` is existing code that an approved fix changes: it may
 differ from the code until the fix is merged (``unexplained``).
@@ -32,6 +39,8 @@ from pathlib import Path, PurePosixPath
 
 HEADER = ("File", "Function", "Signature", "Cards", "Top caller", "Note")
 HEADER_IDS = ("Id", *HEADER[:5], "Used by", "Note")
+HEADER_RW = ("Id", *HEADER[:5], "Used by", "Reads", "Writes", "Note")
+_ITEM = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:=\S.*)?")
 ROOT = "src"
 FIX = "APPROVED-FIX"
 _CELL = re.compile(r"(?<!\\)\|")
@@ -54,6 +63,9 @@ class Row:
     note: str
     id: str = ""
     used_by: tuple[str, ...] = ()
+    reads: tuple[str, ...] = ()
+    writes: tuple[str, ...] = ()
+    rw: bool = False  # the row has its Reads and Writes cells (``-`` for none)
 
     @property
     def label(self) -> str:
@@ -109,15 +121,17 @@ def read(path: Path) -> tuple[list[Row], list[str]]:
             continue  # a blank line does not end a table: rows after it are never dropped
         cells = _cells(line) if line.lstrip().startswith("|") else []
         folded = [c.casefold() for c in cells]
-        heads = [h for h in (HEADER, HEADER_IDS) if folded == [x.casefold() for x in h]]
+        heads = [h for h in (HEADER, HEADER_IDS, HEADER_RW) if folded == [x.casefold() for x in h]]
         if heads or not cells:
             header = heads[0] if heads else None
         elif header and not all(set(c) <= set("-: ") for c in cells):
             if len(cells) != len(header):
                 problems.append(f"line {n}: {len(cells)} cells, expected {len(header)}")
                 continue
-            ident, used = "", ""
-            if header is HEADER_IDS:
+            ident, used, reads, writes = "", "", "", ""
+            if header is HEADER_RW:
+                reads, writes = cells.pop(-3), cells.pop(-2)
+            if header in (HEADER_IDS, HEADER_RW):
                 ident, used = cells.pop(0), cells.pop(-2)
                 if ident in _NONE:
                     problems.append(f"line {n}: empty id")
@@ -125,8 +139,35 @@ def read(path: Path) -> tuple[list[Row], list[str]]:
             file, name, signature, cards, callers, note = cells
             note = "" if note in _NONE else note
             cards_, callers_ = _items(cards), _items(callers)
-            rows.append(Row(n, file, name, signature, cards_, callers_, note, ident, _items(used)))
+            rows.append(
+                Row(
+                    *(n, file, name, signature, cards_, callers_, note, ident, _items(used)),
+                    reads=_items(reads),
+                    writes=_items(writes),
+                    rw=bool(reads and writes),
+                )
+            )
     return rows, problems
+
+
+def rw_problems(rows: Sequence[Row]) -> list[str]:
+    """Return the rows that do not declare the stored items they read and write.
+
+    Every row needs its Reads and Writes cells (``-`` for none), and each item is one name:
+    ``Label``, ``Label.property``, ``REL_TYPE``, ``REL_TYPE.property`` (``=value`` for an
+    allowed value).
+    """
+    found: list[str] = []
+    for r in rows:
+        where = f"line {r.line} {r.label}"
+        if not r.rw:
+            found.append(f"{where}: no Reads and Writes columns (the stored items; - for none)")
+        found += [
+            f"{where}: {item!r} is not one stored item (Label, Label.property, REL_TYPE ...)"
+            for item in (*r.reads, *r.writes)
+            if not _ITEM.fullmatch(item)
+        ]
+    return found
 
 
 def table(path: Path, header: Sequence[str]) -> list[list[str]]:
