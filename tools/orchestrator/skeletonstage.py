@@ -32,6 +32,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from tools.orchestrator import (
+    cypherscan,
     docfix,
     engine,
     enqueue,
@@ -190,11 +191,24 @@ def card_evidence(cfg: Config, scope: str, cards: Sequence[str]) -> str | None:
     return docfix.scope_evidence(cfg, scope, cards)
 
 
-def _needed(name: str, text: str | None) -> bool:
-    """Return True when the scope needs the old command ``name`` (no scope text: every one)."""
+def _needed(name: str, at: str, text: str | None, files: cypherscan.Cited) -> bool:
+    """Return True when the scope needs the old command ``name`` (no scope text: every one).
+
+    The scope text names it, or cites (``files``: its citations) a function of the file that
+    registers it (``at``: ``file:line``) whose name is the command's or its end (``memini_ask``
+    serves ``ask``).
+    """
     spelled = {name, name.replace("-", "_"), name.replace("_", "-")}
-    return text is None or any(
+    if text is None or any(
         re.search(rf"(?<![A-Za-z0-9]){re.escape(n)}(?![A-Za-z0-9])", text) for n in spelled
+    ):
+        return True
+    own, path = name.replace("-", "_"), at.rpartition(":")[0]
+    return any(
+        own == last or own.endswith(f"_{last}")
+        for file, names in files.items()
+        if path and cypherscan.same_file(path, file)
+        for last in (n.rpartition(".")[2] for n in names if n)
     )
 
 
@@ -206,10 +220,10 @@ def old_command_problems(
     The commands are the entry points of ``[skeleton] old_code`` (``inventory.entry_points``):
     its packaging scripts and every interface of every kind (CLI sub-commands, MCP tools ...) in
     its whole tree, minus ``old_code_skip``. With ``scope_text`` (the scope's card lines and
-    their evidence) only a command it names is checked. A command is served by a top caller
-    whose function has its name (dashes as underscores) or ends in ``_<name>``, or by a row of
-    the old command table that names a top caller row, or ``not in this version``, and gives the
-    reason. Nothing is checked when old_code is no folder.
+    their evidence) only a command it names, or whose serving function it cites, is checked.
+    A command is served by a top caller whose function has its name (dashes as underscores) or
+    ends in ``_<name>``, or by a row of the old command table that names a top caller row, or
+    ``not in this version``, and gives the reason. Nothing is checked when old_code is no folder.
     """
     old = cfg.skeleton.old_code
     if old is None or not old.is_dir():
@@ -221,9 +235,10 @@ def old_command_problems(
         if command.split():  # "group add" or "add": the command is its last word
             table.setdefault(command.split()[-1], (row_id, why.strip(" -")))
     found: list[str] = []
+    files = cypherscan.cited(scope_text) if scope_text else {}
     for name, at in inventory.entry_points(cfg, old, cfg.skeleton.old_code_skip).items():
         own = name.replace("-", "_")
-        if not _needed(name, scope_text) or any(
+        if not _needed(name, at, scope_text, files) or any(
             f == own or f.endswith(f"_{own}") for f in tops.values()
         ):
             continue

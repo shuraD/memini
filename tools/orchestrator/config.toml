@@ -260,6 +260,9 @@ interface_groups = { MCP = ["tool", "resource"] }
 # functions, or its line matches interface_words. A card naming a plain function is a core row.
 entry_functions = ["main"]
 interface_words = '(?i)\b(command|CLI|tool|script|console|REPL|server|API|endpoint|benchmark|migration|setup step)\b'
+# a reference written by hand (skeleton-stats --compare) gives its own schema verdicts; the
+# per-label table counts each as this verdict (ADD-READER: the skeleton gives it a reader)
+reference_verdicts = { "ADD-READER" = "KEEP", "REMOVE" = "PROPOSE REMOVE" }
 
 # What each number of the stats summary means, by its name; a family (its first words) gives
 # {value} the rest of the name. Every number is counted from table rows, never from words.
@@ -268,7 +271,7 @@ interface_words = '(?i)\b(command|CLI|tool|script|console|REPL|server|API|endpoi
 "Files" = "distinct files the function rows name"
 "Cards covered" = "distinct card ids the function rows serve"
 "Top callers" = "function rows that name themselves as their top caller"
-"Top callers serving" = "top callers whose function serves an interface of group {value} of the interface scan of the repository and the old code (other: no group)"
+"Top callers serving" = "top callers in a file whose top callers serve interfaces of group {value} most (by name: the interface's name, or _<name> at the function's end, else the function's name at the interface's end) of the interface scan of the repository and the old code (other: no group)"
 "Functions with no card" = "function rows with no card id"
 "Functionality verdict" = "function rows whose Note gives the verdict {value}"
 "Schema item rows" = "item rows of the schema usage document"
@@ -345,13 +348,21 @@ decision = "D-[0-9A-Za-z]+"             # an open decision's id in a Card cell: 
 # an owner (label or type) with this many items only the old code knows (none declared by the
 # skeleton) gets one row old-only:<owner> instead of one row each; 0 = never
 group_old_only = 3
-# the old code's labels and types under their names in the new schema (full-match patterns),
-# read from the old engine's query strings and config/graph_schema.yaml
+# the old code's labels and types under their names in the new schema (full-match patterns of
+# a label, a type or a whole item), read from the old engine's query strings and
+# config/graph_schema.yaml; a new name Label.property takes the old label or type with all its
+# properties. The skeleton check refuses a Reads or Writes item under an old name.
 [schema_census.renames]
 MemoryUnit = "Entity"
 ArchRAG_Artifact = "Artifact"
 "ArchRAG_Community(_L[0-9]+)?" = "Community"
 SEMANTIC_SIMILAR = "SIMILAR"
+# old src/graph_edges.py: the relation role's type RELATES; the schema has one relation type
+RELATES = "RELATED_TO"
+# old (artifact)-[:TAGGED]->(:Label {name}) (src/ingestion/topic_labels.py:285): the schema
+# keeps the labels as the list property Artifact.labels and has no Label node
+TAGGED = "Artifact.labels"
+Label = "Artifact.labels"
 
 # The capability inventory (`inventory`, `inventory-check`; owner 2026-11-22): what the project's
 # environment, the standard library and the data stores provide, written to

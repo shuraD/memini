@@ -23,7 +23,7 @@ What it is for, Card and Reader kind are the review's; a re-run keeps them. A ro
 the census does not list (an item no source knows and no skeleton row declares) is dropped,
 never turned into an ADD. ``problems`` is ``schema-check``: the document against the census, the
 skeleton and the cards. ``skeleton_problems`` is the skeleton check's part: a Note naming a stored
-item its row does not declare, and a written new item no row reads.
+item its row does not declare, an item under an old name, and a written new item no row reads.
 """
 
 from __future__ import annotations
@@ -76,6 +76,7 @@ class Item:
     old_writers: list[str] = field(default_factory=list)
     old_readers: list[str] = field(default_factory=list)
     members: list[str] = field(default_factory=list)  # the items of a group row
+    member_readers: dict[str, list[str]] = field(default_factory=dict)  # a member's old readers
 
 
 GROUP = "old-only:"  # the item name of a group of old-only items: old-only:<owner>
@@ -235,6 +236,7 @@ def _group(items: dict[str, Item], declared_names: set[str], least: int) -> None
             member = items.pop(name)
             group.old_writers += [w for w in member.old_writers if w not in group.old_writers]
             group.old_readers += [w for w in member.old_readers if w not in group.old_readers]
+            group.member_readers[name] = member.old_readers
         items[f"{GROUP}{owner}"] = group
 
 
@@ -524,11 +526,10 @@ _MENTION = re.compile(r"(?<![\w./:])[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?![\w(])")
 _NAMED_KINDS = ("node property", "relationship property", "relationship")  # a Note names these
 
 
-def known_items(cfg: Config, scope: str) -> dict[str, str]:
-    """Return item -> kind of every stored item a source knows, without asking the store.
+def note_items(cfg: Config, scope: str) -> dict[str, str]:
+    """Return item -> kind of the items a Note may name: the schema files' and the census'.
 
-    The schema files, the scope's kept census (its new items left out, a group's members in)
-    and the old code's query strings under their new names.
+    The scope's kept census gives its items (its new items left out, a group's members in).
     """
     found = dict(from_schema(cfg))
     kept = load(cfg, scope)
@@ -536,6 +537,16 @@ def known_items(cfg: Config, scope: str) -> dict[str, str]:
         if item.sources != ["new"]:
             found.setdefault(name, item.kind)
             found.update({m: "old" for m in item.members if m not in found})
+    return found
+
+
+def known_items(cfg: Config, scope: str) -> dict[str, str]:
+    """Return item -> kind of every stored item a source knows, without asking the store.
+
+    The items a Note may name (``note_items``) and the old code's query strings under their
+    new names.
+    """
+    found = note_items(cfg, scope)
     old, c = cfg.skeleton.old_code, cfg.census
     if old is not None and old.is_dir():
         uses = cypherscan.scan(old, cfg.skeleton.old_code_skip, c.writer_clauses, c.reader_clauses)
@@ -553,12 +564,17 @@ def _existing(name: str, known: Mapping[str, str]) -> bool:
 def skeleton_problems(cfg: Config, scope: str, rows: Sequence[skeleton.Row]) -> list[str]:
     """Return the skeleton rows that do not declare the stored items they use (the stage check).
 
-    A row's Note naming a known property or relationship type (``Label.property``, ``REL_TYPE``)
-    that its Reads and Writes do not list is refused (an interface row, which calls a core row,
-    is not asked). A Writes item no source knows that no row reads is added functionality
-    without a reader: it is refused, naming the closest existing items.
+    A row's Note naming a property or relationship type (``Label.property``, ``REL_TYPE``) of
+    the schema files or the census that its Reads and Writes do not list is refused (an
+    interface row, which calls a core row, is not asked); an allowed value is no item, and a
+    bare type name in a row that stores nothing (Reads and Writes ``-``) is prose. A Reads or
+    Writes item under an old name of ``[schema_census] renames`` is refused with its new name.
+    A Writes item no source knows that no row reads is added functionality without a reader:
+    it is refused, naming the closest existing items.
     """
     known = known_items(cfg, scope)
+    noted = note_items(cfg, scope)
+    values = {n.partition("=")[2] for n in noted if "=" in n}
     ids = {r.id for r in rows if r.id}
     read = {n.partition("=")[0] for r in rows for n in r.reads}
     found: list[str] = []
@@ -572,10 +588,18 @@ def skeleton_problems(cfg: Config, scope: str, rows: Sequence[skeleton.Row]) -> 
                 f"{where}: the Note names the stored item {m}, which its Reads and Writes do "
                 "not list"
                 for m in named
-                if known.get(m) in _NAMED_KINDS
+                if noted.get(m) in _NAMED_KINDS
+                and m not in values
                 and m not in own
-                and not ("." not in m and m in owners)
+                and not ("." not in m and (m in owners or not own))
             ]
+        for name in (*r.reads, *r.writes):
+            new = cypherscan.rename(name, cfg.census.renames)
+            if new != name:
+                found.append(
+                    f"{where}: {name} is an old name ([schema_census] renames); the schema's "
+                    f"name is {new}"
+                )
         for name in r.writes:
             base = name.partition("=")[0]
             if _existing(name, known) or base in read:

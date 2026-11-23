@@ -146,6 +146,8 @@ class Skeleton:
     # functions, or its line matches interface_words (a regex; empty: never)
     entry_functions: tuple[str, ...] = ()
     interface_words: str = ""
+    # a hand-written reference's schema verdict -> the verdict the per-label stats count it as
+    reference_verdicts: Mapping[str, str] = dataclasses.field(default_factory=dict)
 
     def doc(self, kind: str, scope: str) -> Path:
         """Return the path of the document of ``kind`` for ``scope``."""
@@ -572,6 +574,7 @@ def _skeleton(
         },
         entry_functions=_strs(raw, "entry_functions"),
         interface_words=str(raw.get("interface_words", "")),
+        reference_verdicts={str(k): str(v) for k, v in raw.get("reference_verdicts", {}).items()},
     )
     for role in (out.author, out.reviewer):
         if role not in roles:

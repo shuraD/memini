@@ -11,9 +11,10 @@ Queries assembled from several variables lose their bindings: such names are not
 
 Only Cypher is read: docstrings are skipped, and a string is a query only when it holds a node
 or relationship pattern or starts with a clause keyword. A name glued to an f-string placeholder
-(``ArchRAG_Community_L{level}``) is dropped: the code chooses it at run time. ``SET v += $map``
-(or ``= $map``) after a writer clause writes properties chosen at run time: the item
-``<label>.*`` records that writer. ``rename`` gives an old label or type its new schema name.
+(``ArchRAG_Community_L{level}``) is dropped: the code chooses it at run time. A quoted Cypher
+string (``'tombstone: deleted'``) is data, never a name. ``SET v += $map`` (or ``= $map``)
+after a writer clause writes properties chosen at run time: the item ``<label>.*`` records that
+writer. ``rename`` gives an old label or type (or one old item) its new schema name.
 """
 
 from __future__ import annotations
@@ -120,44 +121,91 @@ def is_cypher(text: str, keywords: Sequence[str]) -> bool:
 
 
 _CITED = re.compile(
-    r"(?<![\w/.-])((?:[\w-]+/)*[\w-]+\.py)(?::([A-Za-z_][\w.]*))?|`([A-Za-z_][\w.]*)`"
+    r"(?<![\w/.-])(?P<file>(?:[\w-]+/)*[\w-]+\.py)(?::(?P<named>[A-Za-z_][\w.]*))?"
+    r"|`(?P<quoted>[A-Za-z_][\w.]*)`"
+    r"|(?<![\w.:/-])(?P<bare>[A-Za-z_][\w.]*)(?=\s+L\d)"  # a name followed by its lines
+    r"|\bL(?P<first>\d+)(?:\s*-\s*L?(?P<last>\d+))?\b"
 )
+Lines = tuple[int, int]
+# old file -> cited name ("": lines of the file itself) -> its line ranges (empty: all of it)
+Cited = dict[str, dict[str, list[Lines]]]
 
 
-def cited(evidence: str) -> dict[str, set[str]]:
-    """Return old file -> the names cited in it (none: the whole file) from evidence text.
+def cited(evidence: str) -> Cited:
+    """Return old file -> the names cited in it -> their cited lines, from evidence text.
 
-    A file is ``<path>.py`` or ``<path>.py:<name>``; a backquoted name after a file belongs to
-    that file (``src/a.py`` L3, ``load`` L9).
+    A file is ``<path>.py`` or ``<path>.py:<name>``; a backquoted name, or a name followed by
+    its lines (``run L20-30``), after a file belongs to that file. Line ranges (``L5``,
+    ``L5-9``) belong to the name before them, or to the file when no name came since. A name
+    cited once without lines counts whole; a file with no name and no lines counts whole.
     """
-    found: dict[str, set[str]] = {}
-    current = ""
+    citations: list[tuple[str, str, list[Lines]]] = []  # (file, name, its lines)
     for m in _CITED.finditer(evidence):
-        if m[1]:
-            current = m[1]
-            found.setdefault(current, set()).update([m[2]] if m[2] else [])
-        elif current:
-            found[current].add(m[3])
+        if m["file"]:
+            citations.append((m["file"], m["named"] or "", []))
+        elif not citations:
+            continue
+        elif m["first"]:
+            citations[-1][2].append((int(m["first"]), int(m["last"] or m["first"])))
+        else:
+            citations.append((citations[-1][0], m["quoted"] or m["bare"], []))
+    found: Cited = {}
+    whole: set[tuple[str, str]] = set()
+    for file, name, lines in citations:
+        names = found.setdefault(file, {})
+        if name or lines:  # a file named alone adds nothing: with no name at all it is whole
+            names.setdefault(name, []).extend(lines)
+            whole |= {(file, name)} if not lines else set()
+    for file, name in whole:
+        found[file][name] = []
     return found
 
 
-def in_scope(use: str, files: Mapping[str, set[str]]) -> bool:
-    """Return True when a use (``<file>:<line> <function>``) sits in a cited file or function."""
+def same_file(path: str, file: str) -> bool:
+    """Return True when a code file's path and a cited file name the same file."""
+    return path == file or path.endswith(f"/{file}") or file.endswith(f"/{path}")
+
+
+def in_scope(use: str, files: Cited) -> bool:
+    """Return True when a use (``<file>:<line> <function>``) sits in cited old code.
+
+    The use's file must be cited; then it counts when the file is cited whole, when its line is
+    in the file's own cited lines, or when its function is a cited name (its last part) and
+    the line is in that name's cited lines, if any.
+    """
     where, _, function = use.partition(" ")
-    path = where.rpartition(":")[0]
+    path, _, number = where.rpartition(":")
+    line = int(number) if number.isdigit() else 0
+    last = function.rpartition(".")[2]
     for file, names in files.items():
-        same = path == file or path.endswith(f"/{file}") or file.endswith(f"/{path}")
-        last = {n.rpartition(".")[2] for n in names}
-        if same and (not names or function in names or function.rpartition(".")[2] in last):
+        if not same_file(path, file):
+            continue
+        if not names:
             return True
+        for name, ranges in names.items():
+            fits = not ranges or any(a <= line <= b for a, b in ranges)
+            same = not name or function == name or last == name.rpartition(".")[2]
+            if fits and same:
+                return True
     return False
 
 
 def rename(name: str, renames: Mapping[str, str]) -> str:
-    """Return ``name`` with its label or type (the part before ``.``) under its new name."""
+    """Return ``name`` under its new schema name (``renames``: full-match patterns).
+
+    A pattern matching the whole item renames it; else one matching its label or type (the part
+    before ``.``) renames that part. A new name that is a property (``Label.property``) takes
+    the old label or type and all its properties: they became that one property.
+    """
+    whole = next((v for k, v in renames.items() if re.fullmatch(k, name)), None)
+    if whole is not None:
+        return whole
     owner, dot, rest = name.partition(".")
     new = next((v for k, v in renames.items() if re.fullmatch(k, owner)), owner)
-    return new + dot + rest
+    return new if "." in new else new + dot + rest
+
+
+_QUOTED = re.compile(r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"")  # a Cypher string literal
 
 
 def scan_text(
@@ -167,6 +215,7 @@ def scan_text(
     keywords = sorted({*writers, *readers}, key=len, reverse=True)
     cut = re.compile(r"\b(" + "|".join(re.escape(k) for k in keywords) + r")\b")
     text = _GLUED.sub(HOLE, text)  # a name the code completes at run time is no name
+    text = _QUOTED.sub("''", text)  # a quoted string is data, never a name
     marks = list(cut.finditer(text))
     if not marks or not is_cypher(text, keywords):
         return []

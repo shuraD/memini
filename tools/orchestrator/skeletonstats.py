@@ -5,19 +5,22 @@ the schema document's item rows, the library review's verdict rows, the reuse re
 findings and past merges. ``--compare DIR`` counts the same-named documents of DIR as the
 baseline, in today's tables or, where it has none, in the tables of a reference written by hand
 (``OLD_SCHEMA``, ``OLD_LIBRARY``, numbered finding headings); a number a document does not have
-(no document) is ``None``. Top callers are also counted by the interface group (``[skeleton]
-interface_groups``) of the old or new interface their function serves, the rest as ``other``.
-One row per step says whether it is done and how many problems its check finds now. A second
-table applies the owner's rule per node label and relationship type: its properties kept (KEEP +
-ADD), proposed for removal, with a lost reader, waiting, and the baseline's kept properties. What
-each number means comes from ``[skeleton.stats]``.
+(no document) is ``None``; a reference's own verdict words count as ``[skeleton]
+reference_verdicts`` says, and its row for a group of functions (``(n)``) counts n functions.
+Top callers are also counted by the interface group (``[skeleton] interface_groups``) their
+file's top callers serve most (old or new interfaces), the rest as ``other``. One row per step
+says whether it is done and how many problems its check finds now. A second table applies the
+owner's rule per node label and relationship type: its properties kept (KEEP + ADD), proposed
+for removal, with a lost reader, waiting, and the baseline's kept properties, with totals per
+kind. A third lists every item with a lost reader: its old readers and why no new one reads it.
+What each number means comes from ``[skeleton.stats]``.
 """
 
 from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from functools import partial
 from pathlib import Path
 
@@ -47,18 +50,37 @@ def interface_groups(cfg: Config) -> dict[str, str]:
     }
 
 
-def _group(function: str, groups: dict[str, str]) -> str:
-    """Return the group of the interface a top caller's function serves (``other``: none)."""
-    for name, group in groups.items():
-        own = name.replace("-", "_")
-        if function == own or function.endswith(f"_{own}"):
-            return group
-    return OTHER
+def _served(function: str, groups: dict[str, str]) -> list[str]:
+    """Return the groups of the interfaces a function's name serves (none: no interface).
+
+    The interface's name, or ``_<name>`` at the function's end (the longest such name wins);
+    else the function's name at the interface's end (``ask`` of the tool ``memini_ask``).
+    """
+    named = {name.replace("-", "_"): group for name, group in groups.items()}
+    strong = [n for n in named if function == n or function.endswith(f"_{n}")]
+    if strong:
+        longest = max(map(len, strong))
+        return [named[n] for n in strong if len(n) == longest]
+    return [g for n, g in named.items() if n.endswith(f"_{function}")]
+
+
+def file_groups(rows: Sequence[skeleton.Row], groups: dict[str, str]) -> dict[str, str]:
+    """Return file -> the group its top callers serve most (``other``: none).
+
+    The interface rows of one file serve one kind of interface, so every top caller of a file
+    (its ``main`` too) counts in the file's group.
+    """
+    votes: dict[str, Counter[str]] = {}
+    for r in rows:
+        if r.top:
+            votes.setdefault(r.file, Counter()).update(_served(r.name.rpartition(".")[2], groups))
+    return {f: (c.most_common(1)[0][0] if c else OTHER) for f, c in votes.items()}
 
 
 def _skeleton(verdict: re.Pattern[str], groups: dict[str, str], doc: Path) -> Counts:
     rows, _ = skeleton.read(doc)
-    served = Counter(_group(r.name.rpartition(".")[2], groups) for r in rows if r.top)
+    by_file = file_groups(rows, groups)
+    served = Counter(by_file[r.file] for r in rows if r.top)
     found = {
         "Functions": len(rows),
         "Files": len({r.file for r in rows}),
@@ -106,8 +128,13 @@ LABEL_HEADER = (
 )
 
 
-def _column(verdict: str) -> str:
-    """Return the per-label column a property's verdict counts in ("": none)."""
+def _column(verdict: str, verdicts: Mapping[str, str]) -> str:
+    """Return the per-label column a property's verdict counts in ("": none).
+
+    ``verdicts`` gives a reference's own verdict words as today's (``[skeleton]
+    reference_verdicts``).
+    """
+    verdict = verdicts.get(verdict, verdict)
     if verdict in (schemausage.KEEP, schemausage.ADD):
         return LABEL_HEADER[1]
     if verdict == schemausage.LOST:
@@ -117,19 +144,35 @@ def _column(verdict: str) -> str:
     return LABEL_HEADER[2] if verdict.startswith(schemausage.REMOVE) else ""
 
 
-def per_label(doc: Path) -> dict[str, Counter[str]]:
+def per_label(
+    doc: Path,
+    verdicts: Mapping[str, str] | None = None,
+    census: Mapping[str, schemausage.Item] | None = None,
+) -> dict[str, Counter[str]]:
     """Return label or type -> column -> properties, from the schema document's item rows.
 
     A property is ``<owner>.<name>`` (an allowed value is not counted); a group row
-    ``old-only:<owner>`` counts its members under its verdict.
+    ``old-only:<owner>`` counts its members under its verdict (with the kept ``census``: its
+    members that are properties, not the label itself). A row of a reference by hand
+    that names its item in words counts one property for each label or type of the document it
+    names (``Leiden's community id on Entity and Community``: two).
     """
     found: dict[str, Counter[str]] = {}
-    for item, verdict, n in _schema_rows(doc) if doc.is_file() else ():
+    rows = _schema_rows(doc) if doc.is_file() else []
+    labels = {i for i, _, _ in rows if re.fullmatch(r"[A-Za-z_]\w*", i)}
+    for item, verdict, n in rows:
+        column = _column(verdict, verdicts or {})
+        if " " in item.strip():
+            for owner in dict.fromkeys(w for w in re.findall(r"\w+", item) if w in labels):
+                found.setdefault(owner, Counter())[column] += n
+            continue
         owner, dot, prop = item.removeprefix(schemausage.GROUP).partition(".")
         group = item.startswith(schemausage.GROUP)
         found.setdefault(owner, Counter())
+        members = census[item].members if census and group and item in census else []
+        stands = sum("." in m and "=" not in m for m in members) if members else n
         if (dot and "=" not in prop) or group:
-            found[owner][_column(verdict)] += n
+            found[owner][column] += stands
     return found
 
 
@@ -164,9 +207,9 @@ def label_table(cfg: Config, scope: str, compare: Path | None) -> tuple[list[str
     base_doc = compare / doc.name if compare else None
     if not doc.is_file() and not (base_doc and base_doc.is_file()):
         return [], {}, {}
-    mine = per_label(doc)
-    base = per_label(base_doc) if base_doc else {}
     kept = schemausage.load(cfg, scope)
+    mine = per_label(doc, census=kept[0] if kept else None)
+    base = per_label(base_doc, sk.reference_verdicts) if base_doc else {}
     kinds = {n: i.kind for n, i in (kept[0] if kept else {}).items()}
     lines = ["", "## Stored items per label and type", "", "| " + " | ".join(LABEL_HEADER) + " |"]
     lines.append("|" + "---|" * len(LABEL_HEADER))
@@ -177,6 +220,17 @@ def label_table(cfg: Config, scope: str, compare: Path | None) -> tuple[list[str
         baseline = str(base[label][LABEL_HEADER[1]]) if label in base else NONE
         lines.append(
             f"| {label} | {' | '.join(str(got[h]) for h in LABEL_HEADER[1:5])} | {baseline} |"
+        )
+    for title, kind in (
+        ("Total node labels", "node"),
+        ("Total relationship types", "relationship"),
+    ):
+        mine_kind = [c for n, c in mine.items() if _kind(n, kinds) == kind]
+        base_kind = [c for n, c in base.items() if _kind(n, {}) == kind]
+        got = sum(mine_kind, Counter())
+        kept_base = str(sum(c[LABEL_HEADER[1]] for c in base_kind)) if base else NONE
+        lines.append(
+            f"| {title} | {' | '.join(str(got[h]) for h in LABEL_HEADER[1:5])} | {kept_base} |"
         )
     base_total = str(sum(c[LABEL_HEADER[1]] for c in base.values())) if base else NONE
     lines.append(
@@ -190,6 +244,53 @@ def label_table(cfg: Config, scope: str, compare: Path | None) -> tuple[list[str
     )
 
 
+LOST_HEADER = ("Item", "Old reader (file:function)", "Why no new reader")
+
+
+def _functions(uses: Sequence[str]) -> str:
+    """Return old uses (``file:line function``) as their distinct ``file:function``."""
+    named = [f"{u.partition(' ')[0].rpartition(':')[0]}:{u.partition(' ')[2]}" for u in uses]
+    return ", ".join(dict.fromkeys(named)) or "-"
+
+
+def lost_readers(cfg: Config, scope: str) -> list[str]:
+    """Return the lines of the list of every property with a lost reader, for the owner.
+
+    One line per property of the schema document with the verdict PROPOSE REMOVE + LOST READER
+    (a group row: one per member), the properties the LOST READER column counts: its old
+    readers from the kept census, and why it has no new reader (the skeleton rows that write
+    it, and the review's What it is for).
+    """
+    sk = cfg.skeleton
+    doc = sk.doc("schema", scope) if "schema" in sk.documents else None
+    if doc is None or not doc.is_file():
+        return []
+    kept = schemausage.load(cfg, scope)
+    items = kept[0] if kept else {}
+    lines = ["", "## Properties with a lost reader", "", "| " + " | ".join(LOST_HEADER) + " |"]
+    lines.append("|" + "---|" * len(LOST_HEADER))
+    for name, row in schemausage.doc_rows(doc).items():
+        if row["Verdict"] != schemausage.LOST:
+            continue
+        item = items.get(name, schemausage.Item(""))
+        review = row["What it is for"].strip(" -")
+        for member in [m for m in item.members or [name] if "." in m and "=" not in m]:
+            if item.members:
+                readers = item.member_readers.get(member, item.old_readers)
+                why = f"no skeleton row reads or writes it (an old-only item of {name})"
+            else:
+                readers = item.old_readers
+                writers = row["New writer"].strip(" -")
+                why = (
+                    f"no skeleton row reads it; written by {writers}"
+                    if writers
+                    else "no skeleton row reads or writes it"
+                )
+            why += f"; review: {review}" if review else ""
+            lines.append(f"| {member} | {_functions(readers)} | {schemausage._cell(why)} |")
+    return lines
+
+
 def _named(cell: str) -> str:
     """Return the library verdict a cell gives: one of today's, also by its first word."""
     first = (re.findall(r"[A-Z]+", cell) or [""])[0]
@@ -199,17 +300,25 @@ def _named(cell: str) -> str:
     )
 
 
+_GROUPED = re.compile(r"\((\d+)\)\W*$")  # a row for a group of functions: "`a`, `b` (2)"
+
+
 def _library(doc: Path) -> Counts:
+    """Count the library review's functions: a row for a group counts the functions it names."""
     header = reviewdocs.LIBRARY
     rows = skeleton.table(doc, header)
     if not rows and skeleton.table(doc, OLD_LIBRARY):  # a reference by hand: no Id column
         header, rows = ("", *header[1:]), [["", *r] for r in skeleton.table(doc, OLD_LIBRARY)]
     verdict, saved = header.index("Verdict"), header.index("Lines saved")
+    function = header.index("Function")
     cells = [[*r, *[""] * len(header)] for r in rows]
-    named = [_named(c[verdict]) for c in cells]
+    weights = [int(m[1]) if (m := _GROUPED.search(c[function])) else 1 for c in cells]
+    named: Counter[str] = Counter()
+    for c, n in zip(cells, weights, strict=True):
+        named[_named(c[verdict])] += n
     lines = sum(int(m[0]) for c in cells if (m := re.search(r"\d+", c[saved])))
-    found = {"Library functions reviewed": len(rows), "Library lines saved": lines}
-    return found | {f"Library verdict {v}": n for v, n in Counter(named).items() if v}
+    found = {"Library functions reviewed": sum(weights), "Library lines saved": lines}
+    return found | {f"Library verdict {v}": n for v, n in named.items() if v}
 
 
 def _reuse(doc: Path) -> Counts:
@@ -287,6 +396,7 @@ def write(
     for name, value in steps:
         lines.append(f"| {name} | {value} | {NONE} | {_meaning(cfg, name)} |")
     lines += labels
+    lines += lost_readers(cfg, scope)
     out = sk.dir / sk.stats_document.format(scope=scope)
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return out

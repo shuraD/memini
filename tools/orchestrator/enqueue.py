@@ -16,7 +16,7 @@ from __future__ import annotations
 import ast
 import re
 import shlex
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -126,16 +126,35 @@ def card_text(cfg: Config, ticket_text: str) -> tuple[list[str], str]:
     return ids, "\n".join(lines)
 
 
+# an abbreviation of the capability file's evidence column: "- `E` = `src/x.py` (...)"
+_ABBREVIATION = re.compile(r"^- `([^`\s]+)` = `([^`\s]+)`", re.MULTILINE)
+
+
+def _written_out(text: str, abbreviations: Mapping[str, str]) -> str:
+    """Return evidence with each abbreviation (``E:query``, ``P/x.txt``) written out."""
+    for short, full in abbreviations.items():
+        if short.endswith("/"):
+            text = re.sub(rf"(?<![\w/.]){re.escape(short)}", full, text)
+        else:
+            text = re.sub(rf"(?<![\w/.:]){re.escape(short)}:(?=[A-Za-z_])", f"{full}:", text)
+    return text
+
+
 def evidence(cfg: Config, card_id: str) -> str:
-    """Return the old code's ``file:line`` evidence of a card, from ``capabilities/<area>.md``."""
+    """Return the old code's ``file:line`` evidence of a card, from ``capabilities/<area>.md``.
+
+    The abbreviations the file lists (a line ``- `<short>` = `<file>```) are written out.
+    """
     name = CAPABILITY_FILES[card_id[0]]
     path = cfg.cards_dir.parent / "capabilities" / f"{name}.md"
     if not path.exists():
         return ""
-    for row in path.read_text(encoding="utf-8").splitlines():
+    text = path.read_text(encoding="utf-8")
+    abbreviations = dict(_ABBREVIATION.findall(text))
+    for row in text.splitlines():
         cells = [c.strip() for c in row.strip().strip("|").split("|")]
         if len(cells) >= 6 and cells[0] == card_id[1:]:  # noqa: PLR2004 — evidence is column 6
-            return cells[5].replace("`", "")
+            return _written_out(cells[5].replace("`", ""), abbreviations)
     return ""
 
 
