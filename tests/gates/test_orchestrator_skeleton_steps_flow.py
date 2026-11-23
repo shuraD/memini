@@ -36,9 +36,13 @@ SIZES = (
     "| src/memini/mod.py | the schema | F1 | 2 | 40 | ok |\n"
     "| src/memini/new.py | the writer | F2 | 0 | 60 | ok |\n"
 )
-LIBRARY = (
-    "| Id | Why not reviewed |\n|---|---|\n"
-    "| F1 | it reads one file |\n| F2 | it calls the store through F1 |\n"
+F2_VERDICT = "| F2 | save | it calls the store through F1 | none found: neo4j | KEEP | 0 |\n"
+LIBRARY = (  # owner 2026-11-23: a row that does work gets a verdict (KEEP is one)
+    "| Id | Function | What it does | Provided by | Verdict | Lines saved |\n"
+    "|---|---|---|---|---|---|\n"
+    "| F1 | load_schema | it reads one file | none found: yaml | KEEP | 0 |\n"
+    + F2_VERDICT
+    + "\n| Verdict | Count |\n|---|---|\n| KEEP | 2 |\n"
 )
 REUSE = "# Reuse review\n\nNo finding: F1 and F2 do different work.\n"
 
@@ -118,7 +122,7 @@ def test_a_failing_step_gets_one_revision_then_the_owner(
     """Rule: a step whose document fails its check runs once more; if it still fails, the owner
     gets the problems and the reviewer is not asked; the other steps still run."""
     f = Flow(enqueue_cfg, monkeypatch)
-    f.library = LIBRARY.replace("| F2 | it calls the store through F1 |\n", "")
+    f.library = LIBRARY.replace(F2_VERDICT, "")
     f.draft()
     assert f.runs == ["SKELETON", "SCHEMA", "LIBRARY", "LIBRARY", "REUSE"]
     assert moves.open_for(f.cfg, "vp-rnd") == []

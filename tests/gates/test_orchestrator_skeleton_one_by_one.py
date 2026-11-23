@@ -45,7 +45,7 @@ def test_without_auto_steps_the_stage_stops_after_the_skeleton(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Rule: the draft runs the skeleton alone; no later step runs; an ops row names the step
-    that waits; the reviewer gets the move and judges the skeleton without the later documents."""
+    that waits; the reviewer gets no move before the last step is done."""
     f = _flow(enqueue_cfg, monkeypatch, auto=False)
     f.draft()
     assert f.runs == ["SKELETON"]
@@ -55,10 +55,7 @@ def test_without_auto_steps_the_stage_stops_after_the_skeleton(
     assert STEPS[0] in waiting["reason"]
     assert not schemausage.path(f.cfg, "baseline").exists()
     assert not f.cfg.skeleton.doc("schema", "baseline").exists()
-    (move,) = moves.open_for(f.cfg, "vp-rnd")
-    assert (move["kind"], move["from"]) == (skeletonstage.REVIEW, "architect")
-    monkeypatch.setattr(planner, "_ask", lambda *_: '{"verdict": "ok", "findings": []}')
-    assert skeletonstage.review(f.cfg, move) == "ok"
+    assert moves.open_for(f.cfg, "vp-rnd") == []
 
 
 def test_each_step_command_runs_its_step_alone_and_prints_its_check(
@@ -126,14 +123,17 @@ def test_skeleton_draft_steps_chooses_the_mode_for_one_run(
     runs: int,
 ) -> None:
     """Rule: skeleton-draft --steps all runs the whole chain (the stats summary then shows every
-    step done), --steps one stops after the skeleton, whatever the config says."""
+    step done) and sends the review, --steps one stops after the skeleton with no review yet,
+    whatever the config says."""
     f = _flow(enqueue_cfg, monkeypatch, auto=auto)
     argv = ["--steps", steps, "--config-json", json.dumps(f.over)]
     assert cli.main(["skeleton-draft", "baseline", *argv]) == 0
     assert moves.serve(f.cfg, "architect", cli.HANDLERS["architect"], once=True) == 1
     assert len(f.runs) == runs
-    (move,) = moves.open_for(f.cfg, "vp-rnd")
-    monkeypatch.setattr(planner, "_ask", lambda *_: '{"verdict": "ok", "findings": []}')
-    assert skeletonstage.review(f.cfg, move) == "ok"
+    assert len(moves.open_for(f.cfg, "vp-rnd")) == (steps == "all")
+    if steps == "all":
+        (move,) = moves.open_for(f.cfg, "vp-rnd")
+        monkeypatch.setattr(planner, "_ask", lambda *_: '{"verdict": "ok", "findings": []}')
+        assert skeletonstage.review(f.cfg, move) == "ok"
     stats = (f.cfg.skeleton.dir / "STATS-baseline.md").read_text()
     assert ("| Step reuse-review | done, 0 problems |" in stats) is (steps == "all")

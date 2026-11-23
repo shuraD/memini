@@ -21,7 +21,8 @@ from tests.gates.test_orchestrator_review_docs import LIBRARY, _library
 from tests.gates.test_orchestrator_schema_census import _cfg as census_cfg
 from tests.gates.test_orchestrator_skeleton_old_code import HEAD, OLD_TABLE, _old, _top
 from tests.gates.test_orchestrator_skeleton_old_code import _cfg as old_cfg
-from tests.gates.test_orchestrator_skeleton_steps_flow import Flow
+from tests.gates.test_orchestrator_skeleton_rw import HEAD_RW
+from tests.gates.test_orchestrator_skeleton_steps_flow import STEPS, Flow
 from tools.orchestrator import (
     cli,
     config,
@@ -65,11 +66,15 @@ def test_the_reviewer_s_findings_keep_the_steps_of_the_run(
     enqueue_cfg: config.Config,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Rule: a draft asked with --steps one sends findings back with steps one."""
+    """Rule: with --steps one the review is sent only after the last step run by hand, and its
+    findings go back with steps one."""
     f = Flow(enqueue_cfg, monkeypatch)
-    argv = ["--steps", "one", "--config-json", json.dumps(f.over)]
-    assert cli.main(["skeleton-draft", "baseline", *argv]) == 0
+    argv = ["--config-json", json.dumps(f.over)]
+    assert cli.main(["skeleton-draft", "baseline", "--steps", "one", *argv]) == 0
     assert moves.serve(f.cfg, "architect", cli.HANDLERS["architect"], once=True) == 1
+    for step in STEPS:
+        assert moves.open_for(f.cfg, "vp-rnd") == []
+        cli.main([step, "baseline", *argv])
     (move,) = moves.open_for(f.cfg, "vp-rnd")
     answer = '{"verdict": "changes", "findings": ["F2 misses its card"]}'
     monkeypatch.setattr(planner, "_ask", lambda *_: answer)
@@ -163,6 +168,11 @@ def test_the_census_takes_run_time_properties_and_groups_old_only_items(tmp_path
     assert "Legacy.flag" in items  # two old-only items: below the group size
     row = schemausage.doc_rows(cfg.skeleton.doc(cfg.census.document, "v1"))["old-only:Gone"]
     assert row["Old reader / writer"].startswith("3 items: Gone, Gone.a, Gone.b")
+    rows, _ = skeleton.read(cfg.skeleton.doc("skeleton", "v1"))  # the scope cites more.py only
+    scoped, notes = schemausage.census(cfg, rows, {}, "A1: saves (old code: `pkg/more.py` L1)")
+    assert "Legacy" not in scoped and "Entity.rank" not in scoped and "Entity.name" in scoped
+    assert scoped["Entity.name"].sources == ["schema"]  # its old uses are outside the scope
+    assert any("items used only outside the old code" in n for n in notes)
 
 
 def test_use_the_library_needs_lines_saved(tmp_path: Path) -> None:
@@ -197,3 +207,27 @@ def test_compare_reads_a_reference_written_by_hand(tmp_path: Path) -> None:
     assert got["Library verdict ALREADY USES IT"] == got["Library verdict USE THE LIBRARY"] == 1
     assert (got["Library functions reviewed"], got["Library lines saved"]) == (2, 12)
     assert got["Reuse open findings"] == 2
+
+
+def test_an_interface_row_wraps_one_core_row(tmp_path: Path) -> None:
+    """Rule: a top caller of a scanned interface says 'calls <row id>', stores nothing itself,
+    and the interface rows of one name call the same core row."""
+    cfg, _ = interfaces_cfg(tmp_path)
+
+    def problems(rows_text: str) -> list[str]:
+        doc = tmp_path / "skeleton.md"
+        doc.write_text(HEAD_RW + rows_text)
+        return skeletonstage.interface_problems(cfg, skeleton.read(doc)[0])
+
+    core = "| C1 | src/app/core.py | add_unit | def add_unit(): | A1 | app.mcp:old_add | F1 | - "
+    core += "| Unit | x |\n"
+    good = "| F1 | src/app/mcp.py | old_add | def old_add(): | A1 | app.mcp:old_add | - | - | - "
+    assert problems(good + "| Adds. calls C1 |\n" + core) == []
+    assert "names no core row" in problems(good + "| Adds. |\n" + core)[0]
+    reads = good.replace("| - | - | - ", "| - | Unit | - ")
+    assert "reads or writes itself" in problems(reads + "| calls C1 |\n" + core)[0]
+    cli_row = "| F2 | src/app/cli.py | cli_old_add | def cli_old_add(): | A1 | app.cli:cli_old_add "
+    cli_row += "| - | - | - | calls C2 |\n"
+    core2 = core.replace("C1", "C2").replace("add_unit", "add_other")
+    found = problems(good + "| calls C1 |\n" + core + cli_row + core2)
+    assert found == ["interface old_add: its interface rows call different core rows (C1, C2)"]

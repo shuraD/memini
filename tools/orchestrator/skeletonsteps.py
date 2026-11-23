@@ -29,8 +29,8 @@ _STAMP = re.compile(r"\A<!-- prompt-fingerprint: ([^>]*?) -->\n?")
 Check = Callable[[Config, str, Path, Sequence[skeleton.Row], set[str]], list[str]]
 
 
-def _census(cfg: Config, scope: str) -> None:
-    schemausage.take(cfg, scope, os.environ)
+def _census(cfg: Config, scope: str, cards: Sequence[str]) -> None:
+    schemausage.take(cfg, scope, os.environ, cards)
 
 
 def _schema(
@@ -59,7 +59,7 @@ def _schema_cells(cfg: Config, scope: str, rows: Sequence[skeleton.Row]) -> None
 
 
 # the machine steps, by name: they write their document with no model call
-MACHINE: dict[str, Callable[[Config, str], None]] = {"schema-census": _census}
+MACHINE: dict[str, Callable[[Config, str, Sequence[str]], None]] = {"schema-census": _census}
 # the machine checks of a document, by the name a step's ``check`` gives
 CHECKS: dict[str, Check] = {"schema": _schema, "library": _library, "reuse": _reuse}
 # what the machine writes again after a model run of a step with this check (its own cells)

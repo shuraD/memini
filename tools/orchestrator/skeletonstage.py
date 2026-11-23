@@ -77,10 +77,7 @@ def scope_cards(cfg: Config, scope: str) -> list[str]:
 
 def _versions(cfg: Config, scope: str, cards: Sequence[str]) -> dict[str, str]:
     """Return card -> version, where an explicit card list IS the scope."""
-    found = docfix.versions(cfg)
-    if not cards:
-        return found
-    return {**{c: v for c, v in found.items() if v != scope}, **dict.fromkeys(cards, scope)}
+    return docfix.scope_versions(cfg, scope, cards)
 
 
 def known_ids(cfg: Config, scope: str, cards: Sequence[str]) -> set[str]:
@@ -190,12 +187,7 @@ def port_problems(cfg: Config, rows: Sequence[skeleton.Row]) -> list[str]:
 
 def card_evidence(cfg: Config, scope: str, cards: Sequence[str]) -> str | None:
     """Return the scope's card lines with their old-code evidence (None: no card is known)."""
-    ids = [c for c, v in _versions(cfg, scope, cards).items() if v == scope]
-    try:
-        text = enqueue.card_text(cfg, " ".join(ids))[1] if ids else ""
-    except KeyError:  # a card id of no capability file
-        text = ""
-    return text or None
+    return docfix.scope_evidence(cfg, scope, cards)
 
 
 def _needed(name: str, text: str | None) -> bool:
@@ -228,9 +220,6 @@ def old_command_problems(
         command, row_id, why = [*cells, "", "", ""][:3]
         if command.split():  # "group add" or "add": the command is its last word
             table.setdefault(command.split()[-1], (row_id, why.strip(" -")))
-    serves: dict[str, set[str]] = {}  # a top caller row -> the old commands the table gives it
-    for command, (row_id, _) in table.items():
-        serves.setdefault(row_id, set()).add(command)
     found: list[str] = []
     for name, at in inventory.entry_points(cfg, old, cfg.skeleton.old_code_skip).items():
         own = name.replace("-", "_")
@@ -251,11 +240,39 @@ def old_command_problems(
             found.append(f"{where}: row {row_id} of the old command table is not a top caller")
         elif not why:
             found.append(f"{where}: the old command table gives no reason why {row_id} serves it")
-        elif len(serves[row_id]) > 1:
-            found.append(
-                f"{where}: row {row_id} serves several old commands "
-                f"({', '.join(sorted(serves[row_id]))}), a group: give it a top caller of its own"
-            )
+    return found
+
+
+def interface_problems(cfg: Config, rows: Sequence[skeleton.Row]) -> list[str]:
+    """Return the interface rows that do not wrap one core row.
+
+    An interface row is a top caller whose function serves an interface of the repository's or
+    the old code's interface scan (its name, or ``_<name>`` at its end). It names the core row it
+    calls (``calls <row id>`` in its Note), reads and writes nothing itself, and every interface
+    row of the same name (an MCP tool and a CLI command of one action) calls the same core row.
+    """
+    ids = {r.id for r in rows if r.id}
+    names = [n.replace("-", "_") for n in skeletonstats.interface_groups(cfg)]
+    found: list[str] = []
+    cores: dict[str, set[str]] = {}
+    for r in rows if names else ():
+        function = r.name.rpartition(".")[2]
+        served = [n for n in names if function == n or function.endswith(f"_{n}")]
+        if not r.top or not served:
+            continue
+        where = f"line {r.line} {r.label}: the interface row of {', '.join(served)}"
+        core = skeleton.core_row(r, ids)
+        if core is None:
+            found.append(f"{where} names no core row it calls ('calls <row id>' in its Note)")
+        if r.reads or r.writes:
+            found.append(f"{where} reads or writes itself: its core row does the work")
+        for n in served:
+            cores.setdefault(n, set()).add(core or "")
+    found += [
+        f"interface {n}: its interface rows call different core rows ({', '.join(sorted(c))})"
+        for n, c in sorted(cores.items())
+        if len(c) > 1
+    ]
     return found
 
 
@@ -290,6 +307,7 @@ def check(
     if sk.steps:  # the separate steps read the stored items from the rows
         problems += skeleton.rw_problems(rows)
         problems += layout.problems(cfg, sk.doc(KIND, scope), rows)
+        problems += interface_problems(cfg, rows)
         if documents:
             problems += skeletonsteps.problems(cfg, scope, rows, known_ids(cfg, scope, cards))
     return rows, report, problems
@@ -487,7 +505,7 @@ def run_step(cfg: Config, scope: str, cards: Sequence[str], step: str) -> list[s
         return [f"{p} {skeleton.OWNED}" for p in (head, *found)]
     known = known_ids(cfg, scope, cards)
     if not st.prompt:
-        skeletonsteps.MACHINE[step](cfg, scope)
+        skeletonsteps.MACHINE[step](cfg, scope, cards)
     else:
         feedback, mode = "none", ""
         files = skeletonsteps.prompt_files(cfg, step, PROMPT)
@@ -495,7 +513,7 @@ def run_step(cfg: Config, scope: str, cards: Sequence[str], step: str) -> list[s
             to_history(cfg, scope, [st.document], why=f"{step}: its prompt changed")
             for other, o in sk.step.items():  # the machine's part of the document, again
                 if o.document == st.document and not o.prompt:
-                    skeletonsteps.MACHINE[other](cfg, scope)
+                    skeletonsteps.MACHINE[other](cfg, scope, cards)
             mode = FIRST
         elif sk.doc(st.document, scope).is_file():
             now = skeletonsteps.problems(cfg, scope, rows, known, only=[step])
@@ -697,6 +715,7 @@ def draft(cfg: Config, move: moves.Move) -> str:
                 next=sk.steps[0],
                 steps=list(sk.steps),
             )
+            return f"drafted: {_size(rows)}; check ok; the review follows the last step"
     except Exception as exc:  # an open move would repeat the agent run every cycle
         problems = [f"the run failed ({type(exc).__name__}: {exc})"]
     steps = {"steps": move["payload"]["steps"]} if move["payload"].get("steps") else {}
@@ -739,6 +758,36 @@ def draft(cfg: Config, move: moves.Move) -> str:
     return f"drafted: {_size(rows)}; check ok; sent to {sk.reviewer}"
 
 
+def review_after_steps(cfg: Config, scope: str, step: str, found: Sequence[str]) -> str | None:
+    """Send the review once the last step run by hand passes; return the move id (None: not yet).
+
+    Only for a draft whose steps run by hand (``auto`` false), after the last configured step
+    whose check passed, when the whole stage check passes.
+    """
+    sk = cfg.skeleton
+    asked = moves.for_task(cfg, task(scope), KIND)
+    if found or not asked or not sk.steps or step != sk.steps[-1] or auto(cfg, asked[-1]):
+        return None
+    cards = scope_cards(cfg, scope)
+    rows, _, problems = check(cfg, scope, cards)
+    if problems:
+        return None
+    last = asked[-1]["payload"]
+    sent = moves.post(
+        cfg,
+        task(scope),
+        sender=sk.author,
+        to=sk.reviewer,
+        kind=REVIEW,
+        text=f"judge the skeleton of {scope} against its cards ({_size(rows)}, every step done)",
+        scope=scope,
+        cards=cards,
+        **({"steps": last["steps"]} if last.get("steps") else {}),
+    )
+    moves.supersede(cfg, task(scope), (REVIEW,), sent)
+    return sent
+
+
 # ------------------------------------------------------------------ step 3: the reviewer
 def _card_lines(cfg: Config, scope: str, cards: Sequence[str]) -> str:
     """Return the Version file's lines of the scope's cards."""
@@ -754,8 +803,8 @@ def review(cfg: Config, move: moves.Move) -> str:
     cards = list(move["payload"].get("cards", []))
     who = move["task"]
     try:
-        # steps run by hand may not have written their documents yet: the skeleton alone
-        rows, report, problems = check(cfg, scope, cards, documents=auto(cfg, move) or not sk.steps)
+        # by hand the review comes after the last step: every document is checked
+        rows, report, problems = check(cfg, scope, cards)
         if problems or report is None:
             findings = [f"the machine check fails: {p}" for p in problems]
         else:

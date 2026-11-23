@@ -116,8 +116,10 @@ class Stage:
             return head + new + rest.partition(schemausage.END)[2]
         if kind == "libraries":
             ids = [r.id for r in skeleton.read(sk.doc("skeleton", "baseline"))[0] if r.id]
-            lines = "".join(f"| {i} | it touches no package |\n" for i in ids)
-            return "| Id | Why not reviewed |\n|---|---|\n" + lines
+            lines = "".join(f"| {i} | f | it works | none found: x | KEEP | 0 |\n" for i in ids)
+            head = "| Id | Function | What it does | Provided by | Verdict | Lines saved |\n"
+            summary = f"\n| Verdict | Count |\n|---|---|\n| KEEP | {len(ids)} |\n"
+            return head + "|---|---|---|---|---|---|\n" + lines + summary  # KEEP is a verdict
         if kind == "reuse":
             return "# Reuse review\n\nNo finding.\n"
         return "# doc\n"

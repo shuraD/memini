@@ -6,7 +6,7 @@ The library usage review: $doc_libraries
 - Provided by: the inventory entry you checked, or none found: <what you searched>. Verdict: USE THE LIBRARY, ALREADY USES IT or KEEP.
 - Check the running data store itself, not only the code: list its procedures, functions and index options and name the ones that do a function's work.
 - Read the inventory summary; for each skeleton row doing work a package or the data store may provide, search the inventory file for it and cite the entry you checked (<distribution>/<module>:<name>, or <store>:<procedure or function>), or write 'none found: <what you searched>'. A call to anything not in the inventory is a defect. Use the notes file for features the inventory cannot list.
-- KEEP is a verdict, not a skip: every row that does work of its own gets a verdict. The Why not reviewed table holds only a stub row, one that does no work of its own (it only passes its arguments to another row), with the reason.
+- KEEP is a verdict, not a skip: every row that does work of its own gets a verdict. The Why not reviewed table holds only a stub row, one that does no work of its own: its Note says calls <row id> and it reads and writes nothing; the machine check refuses any other row there.
 - A summary table with the count per verdict of the verdict table (the machine counts the rows and refuses a different number), then in prose the counts merged and planned apart, and the packages checked with their installed version and licence:
 | Verdict | Count |
 - The fix list for merged code: each fix with its id, what is wrong today, the exact change, the signatures it changes (these rows carry APPROVED-FIX in the skeleton once the owner approves the fix), and how to prove it.

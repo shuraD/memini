@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from pathlib import Path
 
 from tools.orchestrator import enqueue, moves, state
@@ -48,6 +49,24 @@ def versions(cfg: Config) -> dict[str, str]:
         elif row := _ROW.match(line):
             found[row[1]] = section
     return found
+
+
+def scope_versions(cfg: Config, scope: str, cards: Sequence[str]) -> dict[str, str]:
+    """Return card -> version, where an explicit card list IS the scope."""
+    found = versions(cfg)
+    if not cards:
+        return found
+    return {**{c: v for c, v in found.items() if v != scope}, **dict.fromkeys(cards, scope)}
+
+
+def scope_evidence(cfg: Config, scope: str, cards: Sequence[str]) -> str | None:
+    """Return the scope's card lines with their old-code evidence (None: unknown or none)."""
+    try:
+        ids = [c for c, v in scope_versions(cfg, scope, cards).items() if v == scope]
+        text = enqueue.card_text(cfg, " ".join(ids))[1] if ids else ""
+    except (OSError, KeyError):  # no Version file, or a card id of no capability file
+        text = ""
+    return text or None
 
 
 def marked_done(cfg: Config) -> dict[str, str]:

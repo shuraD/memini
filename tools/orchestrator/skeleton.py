@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -45,6 +45,7 @@ _ITEM = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?:=\S.*)?")
 ROOT = "src"
 FIX = "APPROVED-FIX"
 OWNED = "(the skeleton's to fix)"  # marks a later step's problem only the skeleton author can fix
+_CALLS = re.compile(r"\bcalls\s+([\w.-]+)")  # an interface row's Note: calls <core row id>
 _CELL = re.compile(r"(?<!\\)\|")
 _NONE = ("", "-")
 _BODY = ast.dump(ast.parse("...").body[0])
@@ -158,6 +159,16 @@ def read(path: Path) -> tuple[list[Row], list[str]]:
                 )
             )
     return rows, problems
+
+
+def core_row(row: Row, ids: Collection[str]) -> str | None:
+    """Return the id of the core row a row's Note says it calls (``calls <row id>``; None: none)."""
+    return next((m[1] for m in _CALLS.finditer(row.note) if m[1] in ids and m[1] != row.id), None)
+
+
+def stub(row: Row, ids: Collection[str]) -> bool:
+    """Return True when the row does no work of its own: it calls a core row, stores nothing."""
+    return core_row(row, ids) is not None and not row.reads and not row.writes
 
 
 def rw_problems(rows: Sequence[Row]) -> list[str]:

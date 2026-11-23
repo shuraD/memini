@@ -4,7 +4,8 @@ Library review: every row id of the skeleton is in exactly one of the tables
 ``| Id | Function | What it does | Provided by | Verdict | Lines saved |`` and
 ``| Id | Why not reviewed |``, one id per row (no range, no list); a verdict is USE THE LIBRARY,
 ALREADY USES IT or KEEP and cites an inventory entry or ``none found: <searched>``; USE THE
-LIBRARY replaces hand-written code, so its lines saved is a number above 0; the
+LIBRARY replaces hand-written code, so its lines saved is a number above 0; only a stub row
+(``skeleton.stub``: it calls a core row and stores nothing) may be in Why not reviewed; the
 ``| Verdict | Count |`` summary equals the rows.
 
 Reuse review: each row of ``| Finding | Pass | Rows | Why the same | Proposed function |
@@ -78,6 +79,13 @@ def library_problems(cfg: Config, doc: Path, rows: Sequence[skeleton.Row]) -> li
         found += [f"row {row_id}: Provided by {p}" for p in _cites(cfg, provided)]
     found += [
         f"row {i}: no reason why it was not reviewed" for i, why in skipped if not why.strip(" -")
+    ]
+    by_id = {r.id: r for r in rows if r.id}
+    found += [
+        f"row {i}: it does work of its own (no stub: 'calls <row id>', nothing stored), so it "
+        "gets a verdict, KEEP is one"
+        for i, _ in skipped
+        if i in by_id and not skeleton.stub(by_id[i], by_id)
     ]
     summary = {c[0]: c[1] for c in skeleton.table(doc, SUMMARY) if len(c) > 1}
     computed = {v: sum(c[4] == v for c in reviewed) for v in VERDICTS}

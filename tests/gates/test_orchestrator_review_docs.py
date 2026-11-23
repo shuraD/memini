@@ -25,7 +25,7 @@ from tools.orchestrator.executor import Result
 ROWS = [
     skeleton.Row(1, "src/a.py", "load", "def load():", (), (), "", "F1"),
     skeleton.Row(2, "src/a.py", "save", "def save():", (), (), "", "F2"),
-    skeleton.Row(3, "src/b.py", "find", "def find():", (), (), "", "F3"),
+    skeleton.Row(3, "src/b.py", "find", "def find():", (), (), "calls F1", "F3"),  # a stub
 ]
 LIBRARY = """# Library usage
 

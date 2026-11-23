@@ -452,10 +452,15 @@ def _print_census(scope: str, items: Mapping[str, schemausage.Item], notes: Sequ
     print("\n".join(notes))
 
 
-def _print_step(step: str, scope: str, found: Sequence[str]) -> int:
-    """Print a step's check result; return its exit code (1: the check fails)."""
+def _print_step(cfg: config.Config, step: str, scope: str, found: Sequence[str]) -> int:
+    """Print a step's check result; return its exit code (1: the check fails).
+
+    After the last step run by hand passes, the review is sent (``review_after_steps``).
+    """
     print(f"{step} {scope}: " + ("check ok" if not found else f"{len(found)} problems"))
     print("\n".join(found))
+    if sent := skeletonstage.review_after_steps(cfg, scope, step, found):
+        print(f"skeleton {scope}: every step done, sent to {cfg.skeleton.reviewer} as {sent}")
     return 1 if found else 0
 
 
@@ -481,7 +486,8 @@ def _cmd_schema_census(cfg: config.Config, args: argparse.Namespace) -> int:
     """
     doc = cfg.skeleton.doc(cfg.census.document, args.scope)
     if cfg.skeleton.auto_steps:
-        items, notes = schemausage.take(cfg, args.scope, os.environ)
+        cards = skeletonstage.scope_cards(cfg, args.scope)
+        items, notes = schemausage.take(cfg, args.scope, os.environ, cards)
         _print_census(args.scope, items, notes)
         print(f"written: {doc}")
         _stats(cfg, args.scope, skeletonstage.scope_cards(cfg, args.scope))
@@ -497,7 +503,7 @@ def _cmd_schema_census(cfg: config.Config, args: argparse.Namespace) -> int:
         _print_census(args.scope, *kept)
         print(f"written: {doc}")
     _stats(cfg, args.scope, cards)
-    return _print_step(args.cmd, args.scope, found)
+    return _print_step(cfg, args.cmd, args.scope, found)
 
 
 def _cmd_schema_check(cfg: config.Config, args: argparse.Namespace) -> int:
@@ -524,7 +530,7 @@ def _cmd_step(cfg: config.Config, args: argparse.Namespace) -> int:
     cards = [c for c in args.cards.split(",") if c] or skeletonstage.scope_cards(cfg, args.scope)
     found = skeletonstage.run_step(cfg, args.scope, cards, args.cmd)
     _stats(cfg, args.scope, cards)
-    return _print_step(args.cmd, args.scope, found)
+    return _print_step(cfg, args.cmd, args.scope, found)
 
 
 def _cmd_docs_check(cfg: config.Config, args: argparse.Namespace) -> int:

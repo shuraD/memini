@@ -4,9 +4,11 @@
 files of ``[schema_census] files``, the live store's census (``[inventory.stores.<store>]
 census``, read-only, only on a local host; skipped with a note when it cannot be asked) and the
 old code's query strings (``cypherscan``; an old label or type under its new name from
-``[schema_census] renames``). An item the skeleton declares in a Reads or Writes cell and no
-source knows is added with the source ``new``, unless the old code writes its owner's properties
-at run time (``<owner>.*``): it then has that writer. An owner with ``group_old_only`` items or
+``[schema_census] renames``; only the uses inside the old files and functions the scope's card
+evidence cites: an old item used only elsewhere is no row, a note counts them). An item the
+skeleton declares in a Reads or Writes cell and no source knows is added with the source
+``new``, unless the old code writes its owner's properties at run time (``<owner>.*``): it then
+has that writer. An owner with ``group_old_only`` items or
 more that only the old code knows and the skeleton does not declare gets one row
 ``old-only:<owner>`` for them (its members are kept in the census file). The list is kept in
 ``<state_dir>/schema-census/<scope>.json`` and written as the machine section of the schema
@@ -34,7 +36,7 @@ from typing import Any
 
 import yaml
 
-from tools.orchestrator import cypherscan, inventory, skeleton
+from tools.orchestrator import cypherscan, docfix, inventory, skeleton
 from tools.orchestrator.config import Config
 
 HEADER = (
@@ -139,9 +141,17 @@ def declared(rows: Sequence[skeleton.Row], item: str) -> tuple[list[str], list[s
 
 
 def census(
-    cfg: Config, rows: Sequence[skeleton.Row], env: Mapping[str, str]
+    cfg: Config,
+    rows: Sequence[skeleton.Row],
+    env: Mapping[str, str],
+    evidence: str | None = None,
 ) -> tuple[dict[str, Item], list[str]]:
-    """Return the scope's items (schema, live store, old code, declared new) and the notes."""
+    """Return the scope's items (schema, live store, old code, declared new) and the notes.
+
+    With ``evidence`` (the scope's card lines and their old-code evidence) an old use counts
+    only inside an old file or function it cites; an old item with no such use is no item, and
+    one note gives their number.
+    """
     items: dict[str, Item] = {}
     for name, kind in from_schema(cfg).items():
         _add(items, name, kind, "schema")
@@ -153,11 +163,25 @@ def census(
     if old is not None and old.is_dir():
         c = cfg.census
         uses = cypherscan.scan(old, cfg.skeleton.old_code_skip, c.writer_clauses, c.reader_clauses)
+        files = cypherscan.cited(evidence) if evidence is not None else None
+        outside = 0
         for name, u in uses.items():
+            writers, readers = (
+                [w for w in found if files is None or cypherscan.in_scope(w, files)]
+                for found in (u.writers, u.readers)
+            )
+            if not writers and not readers:
+                outside += 1
+                continue
             item = _add(items, cypherscan.rename(name, c.renames), u.kind, "old")
-            item.old_writers += [w for w in u.writers if w not in item.old_writers]
-            item.old_readers += [w for w in u.readers if w not in item.old_readers]
+            item.old_writers += [w for w in writers if w not in item.old_writers]
+            item.old_readers += [w for w in readers if w not in item.old_readers]
         notes.append(f"old code {old}: {len(uses)} items in its query strings")
+        if files is not None:
+            notes.append(
+                f"old code: {outside} items used only outside the old code the scope's cards "
+                f"cite ({len(files)} files) are no rows"
+            )
     else:
         notes.append("old code: none")
     for r in rows:
@@ -328,14 +352,19 @@ def write(cfg: Config, scope: str, rows: Sequence[skeleton.Row]) -> Path:
     return doc
 
 
-def take(cfg: Config, scope: str, env: Mapping[str, str]) -> tuple[dict[str, Item], list[str]]:
-    """Take the census of ``scope`` (schema-census): keep it and write the document's section."""
+def take(
+    cfg: Config, scope: str, env: Mapping[str, str], cards: Sequence[str] = ()
+) -> tuple[dict[str, Item], list[str]]:
+    """Take the census of ``scope`` (schema-census): keep it and write the document's section.
+
+    The old code counts only where the scope's cards (``cards``: an explicit list) cite it.
+    """
     sk_doc = cfg.skeleton.doc("skeleton", scope)
     if not sk_doc.is_file():
         msg = f"{sk_doc} is not written: the census reads the skeleton's Reads and Writes"
         raise ValueError(msg)
     rows, _ = skeleton.read(sk_doc)
-    items, notes = census(cfg, rows, env)
+    items, notes = census(cfg, rows, env, docfix.scope_evidence(cfg, scope, cards))
     save(cfg, scope, items, notes)
     write(cfg, scope, rows)
     return items, notes

@@ -119,6 +119,40 @@ def is_cypher(text: str, keywords: Sequence[str]) -> bool:
     return bool(_NODE.search(text) or _REL.search(text) or (keywords and first))
 
 
+_CITED = re.compile(
+    r"(?<![\w/.-])((?:[\w-]+/)*[\w-]+\.py)(?::([A-Za-z_][\w.]*))?|`([A-Za-z_][\w.]*)`"
+)
+
+
+def cited(evidence: str) -> dict[str, set[str]]:
+    """Return old file -> the names cited in it (none: the whole file) from evidence text.
+
+    A file is ``<path>.py`` or ``<path>.py:<name>``; a backquoted name after a file belongs to
+    that file (``src/a.py`` L3, ``load`` L9).
+    """
+    found: dict[str, set[str]] = {}
+    current = ""
+    for m in _CITED.finditer(evidence):
+        if m[1]:
+            current = m[1]
+            found.setdefault(current, set()).update([m[2]] if m[2] else [])
+        elif current:
+            found[current].add(m[3])
+    return found
+
+
+def in_scope(use: str, files: Mapping[str, set[str]]) -> bool:
+    """Return True when a use (``<file>:<line> <function>``) sits in a cited file or function."""
+    where, _, function = use.partition(" ")
+    path = where.rpartition(":")[0]
+    for file, names in files.items():
+        same = path == file or path.endswith(f"/{file}") or file.endswith(f"/{path}")
+        last = {n.rpartition(".")[2] for n in names}
+        if same and (not names or function in names or function.rpartition(".")[2] in last):
+            return True
+    return False
+
+
 def rename(name: str, renames: Mapping[str, str]) -> str:
     """Return ``name`` with its label or type (the part before ``.``) under its new name."""
     owner, dot, rest = name.partition(".")

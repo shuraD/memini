@@ -65,7 +65,7 @@ def test_each_step_command_rewrites_the_summary_counted_from_table_rows(
     assert got["Functions with no card"][0] == "0"
     rows = skeleton.table(f.cfg.skeleton.doc("schema", "baseline"), ("Item", "Source"))
     assert got["Schema item rows"][0] == str(len(rows))
-    assert got["Library functions reviewed"][0] == "0"  # the fake writes only 'Why not reviewed'
+    assert got["Library functions reviewed"][0] == "2"  # the fake gives F1 and F2 a verdict
     assert got["Reuse open findings"][0] == "0"
     for step in STEPS:
         assert got[f"Step {step}"][:2] == ["done, 0 problems", "None"]
