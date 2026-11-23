@@ -1,0 +1,11 @@
+The reuse review: $doc_reuse
+- The review runs in up to three passes; each pass works on the rows as they stand after the previous one, and the review stops early when a pass finds nothing. The target is fewer, simpler functions.
+  1. Reuse first, by functionality, step by step down each flow: check each row's REUSE, EXTEND or NEW verdict against the work units already merged, the functions on the main branch (their bodies and docstrings, not only their names), the other rows, the libraries and the data store.
+  2. Merge: functions that do the same work, or differ only by data, become one function plus config.
+  3. Re-read: read the final rows as a reviewer who did not write them, and list the duplicates still present.
+- Each finding names its pass.
+- One finding each, ranked by lines saved, in one table whose first columns are exactly these: the rows involved (the ids of at least 2 rows of the skeleton as it stands now), why they are the same work with the old-code evidence, the single function you propose (its row id and signature), the estimated lines saved (a number), and SURE or CHECK:
+| Finding | Pass | Rows | Why the same | Proposed function | Lines saved | Sure |
+- A merge already made in the skeleton is no finding and is never written as "was:" in the findings: list the old functions it replaced and the row that holds them now in one table:
+| Old functions | Row |
+- A summary: the function rows read, the findings, the lines saved, the total against the KPI; list what you looked at and did not propose. Every SURE finding is applied to the skeleton by its author: in the same run when that run writes the skeleton, else in its next revision.

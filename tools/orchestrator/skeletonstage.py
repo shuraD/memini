@@ -281,7 +281,7 @@ def _run(
         argv_check = [*command, "docs-check", scope, "--step", step]
         argv_check += ["--cards", ",".join(cards)] if cards else []
     argv_names = [*command, "inventory-check"]
-    argv_names += ["--names-from", str(docs[KIND])]
+    argv_names += ["--names-from", str(docs[own[0]])]
     values = {
         "scope": scope,
         "cards": ", ".join(cards) or f"every card line of the section {scope} of the Version file",

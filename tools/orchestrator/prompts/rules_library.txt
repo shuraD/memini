@@ -1,0 +1,14 @@
+The library usage review: $doc_libraries
+- For every function of the skeleton, merged or planned, that does work a data store or a package commonly provides (storing, searching, model calls, batching, retries, splitting, schema set-up): what it does, what the data store and the installed packages already provide for it (the file and line, or the built-in, where you saw it), a verdict, and the lines saved. Verdicts: USE THE LIBRARY, ALREADY USES IT, KEEP.
+- Every row id of the skeleton is in exactly one of these two tables, one id per row, never a range or a list of ids; the machine check refuses an id missing, doubled, or not a row of the skeleton:
+| Id | Function | What it does | Provided by | Verdict | Lines saved |
+| Id | Why not reviewed |
+- Provided by: the inventory entry you checked, or none found: <what you searched>. Verdict: USE THE LIBRARY, ALREADY USES IT or KEEP.
+- Check the running data store itself, not only the code: list its procedures, functions and index options and name the ones that do a function's work.
+- Read the inventory summary; for each skeleton row doing work a package or the data store may provide, search the inventory file for it and cite the entry you checked (<distribution>/<module>:<name>, or <store>:<procedure or function>), or write 'none found: <what you searched>'. A call to anything not in the inventory is a defect. Use the notes file for features the inventory cannot list.
+- Every function of the skeleton you did not review here is a row of the Why not reviewed table, with the reason (for example: it touches no data store and no package).
+- A summary table with the count per verdict of the verdict table (the machine counts the rows and refuses a different number), then in prose the counts merged and planned apart, and the packages checked with their installed version and licence:
+| Verdict | Count |
+- The fix list for merged code: each fix with its id, what is wrong today, the exact change, the signatures it changes (these rows carry APPROVED-FIX in the skeleton once the owner approves the fix), and how to prove it.
+- A "Not for production" list: whatever you found that is experimental, deprecated, not installed, or was never run.
+- What could not be verified, and the open points that need a decision.

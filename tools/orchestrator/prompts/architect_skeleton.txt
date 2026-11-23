@@ -43,6 +43,9 @@ One functionality, every interface
 
 Reuse
 - Before a new row, look for an existing row that does the same work: use it, or extend it and use it. Go over the whole document once more at the end and merge rows that implement the same logic under two names.
+- Reuse by functionality, step by step down each flow. Start at the top caller. For each next action on its path, in order: write its functionality in one line (what it does, what it takes, what it returns, which data it reads or writes); search for a functionality that is the same or nearly the same among the work units already merged on this path, the functions on the main branch (read their bodies and docstrings, not only their names), the rows already in the skeleton, the libraries and the data store; the same: call it; nearly the same: extend it for this case (a parameter, a config value) and say what the extension is; nothing close: only then plan a new function.
+- Every row's Note starts with its functionality line and its verdict: REUSE <row id or file:function>, EXTEND <row id or file:function>: <the extension>, or NEW: <what was searched and not found>. The machine check refuses a Note without both.
+- A citation in a Note names an entry of the capability inventory (<distribution>/<module>:<name>, or <store>:<procedure or function>): the machine check refuses one that does not.
 
 Flows
 - Write the path of each top caller down to the stored data, step by step. Describe a flow by the kinds of input it handles and how each kind is routed, as the old code did it.
@@ -65,26 +68,6 @@ The skeleton document: $doc_skeleton
 - Also in this document: the functionalities table, the entry points table, the flows, the feature flags, the decisions for the owner.
 
 $document_rules
-
-The library usage review: $doc_libraries
-- For every function of the skeleton, merged or planned, that does work a data store or a package commonly provides (storing, searching, model calls, batching, retries, splitting, schema set-up): what it does, what the data store and the installed packages already provide for it (the file and line, or the built-in, where you saw it), a verdict, and the lines saved. Verdicts: USE THE LIBRARY, ALREADY USES IT, KEEP.
-- Check the running data store itself, not only the code: list its procedures, functions and index options and name the ones that do a function's work.
-- Read the inventory summary; for each skeleton row doing work a package or the data store may provide, search the inventory file for it and cite the entry you checked (<distribution>/<module>:<name>, or <store>:<procedure or function>), or write 'none found: <what you searched>'. A call to anything not in the inventory is a defect. Use the notes file for features the inventory cannot list. A citation in a skeleton Note must name an entry of the inventory: the machine check refuses one that does not.
-- List every function of the skeleton you did not review here, with the reason (for example: it touches no data store and no package).
-- A summary with the counts per verdict, merged and planned apart, and the packages checked with their installed version and licence.
-- The fix list for merged code: each fix with its id, what is wrong today, the exact change, the signatures it changes (these rows carry APPROVED-FIX in the skeleton once the owner approves the fix), and how to prove it.
-- A "Not for production" list: whatever you found that is experimental, deprecated, not installed, or was never run.
-- What could not be verified, and the open points that need a decision.
-
-The reuse review: $doc_reuse
-- The review runs in up to three passes; each pass works on the rows as they stand after the previous one, and the review stops early when a pass finds nothing. The target is fewer, simpler functions.
-  1. Reuse first, by functionality, step by step down each flow. Start at the top caller. For each next action on its path, in order: write its functionality in one line (what it does, what it takes, what it returns, which data it reads or writes); search for a functionality that is the same or nearly the same among the work units already merged on this path, the functions on the main branch (read their bodies and docstrings, not only their names), the rows already in the skeleton, the libraries and the data store; the same: call it; nearly the same: extend it for this case (a parameter, a config value) and say what the extension is; nothing close: only then plan a new function.
-- Every row's Note starts with its functionality line and its verdict: REUSE <row id or file:function>, EXTEND <row id or file:function>: <the extension>, or NEW: <what was searched and not found>. The machine check refuses a Note without both.
-  2. Merge: functions that do the same work, or differ only by data, become one function plus config.
-  3. Re-read: read the final rows as a reviewer who did not write them, and list the duplicates still present.
-- Each finding names its pass.
-- One finding each, ranked by lines saved: the rows involved (by id), why they are the same work, the old-code evidence, the single function you propose (its row id and signature), the estimated lines saved, and SURE or CHECK.
-- A summary: the function rows read, the findings, the lines saved, the total against the KPI. Apply every SURE finding to the skeleton before you finish and say so; list what you looked at and did not propose.
 
 Before you stop
 - Run the check until no card is missing, no row is a problem and no existing function differs:

@@ -170,18 +170,28 @@ def rw_problems(rows: Sequence[Row]) -> list[str]:
     return found
 
 
+def _rule(cells: Sequence[str]) -> bool:
+    """Return True for a table's separator line (``|---|:--|``)."""
+    return bool(cells) and all(set(c) <= set("-: ") for c in cells)
+
+
 def table(path: Path, header: Sequence[str]) -> list[list[str]]:
-    """Return the rows of every table whose header starts with ``header`` (case ignored)."""
+    """Return the rows of every table whose header starts with ``header`` (case ignored).
+
+    A table ends at a line that is no table line, or at the header of another table (a line
+    followed by a separator line).
+    """
     want = [h.casefold() for h in header]
     rows: list[list[str]] = []
     inside = False
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
+    lines = [x for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    for n, line in enumerate(lines):
         cells = _cells(line) if line.lstrip().startswith("|") else []
-        if not cells or [c.casefold() for c in cells[: len(want)]] == want:
-            inside = bool(cells)
-        elif inside and not all(set(c) <= set("-: ") for c in cells):
+        after = lines[n + 1] if n + 1 < len(lines) else ""
+        head = bool(cells) and after.lstrip().startswith("|") and _rule(_cells(after))
+        if not cells or head or [c.casefold() for c in cells[: len(want)]] == want:
+            inside = bool(cells) and [c.casefold() for c in cells[: len(want)]] == want
+        elif inside and not _rule(cells):
             rows.append(cells)
     return rows
 

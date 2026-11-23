@@ -10,17 +10,40 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 
-from tools.orchestrator import engine, schemausage, skeleton
+from tools.orchestrator import engine, reviewdocs, schemausage, skeleton
 from tools.orchestrator.config import Config
 
 LATER_STEPS = "rules_later_steps"  # what the skeleton run is told when later steps write the rest
 
-Check = Callable[[Config, str, Sequence[skeleton.Row], set[str]], list[str]]
+# a document's check: (config, scope, the document, the skeleton rows, the known card ids)
+Check = Callable[[Config, str, Path, Sequence[skeleton.Row], set[str]], list[str]]
 
 
 def _census(cfg: Config, scope: str) -> None:
     schemausage.take(cfg, scope, os.environ)
+
+
+def _schema(
+    cfg: Config, scope: str, doc: Path, rows: Sequence[skeleton.Row], known: set[str]
+) -> list[str]:
+    del doc  # the census names it
+    return schemausage.problems(cfg, scope, rows, known)
+
+
+def _library(
+    cfg: Config, scope: str, doc: Path, rows: Sequence[skeleton.Row], known: set[str]
+) -> list[str]:
+    del scope, known
+    return reviewdocs.library_problems(cfg, doc, rows)
+
+
+def _reuse(
+    cfg: Config, scope: str, doc: Path, rows: Sequence[skeleton.Row], known: set[str]
+) -> list[str]:
+    del scope, known
+    return reviewdocs.reuse_problems(cfg, doc, rows)
 
 
 def _schema_cells(cfg: Config, scope: str, rows: Sequence[skeleton.Row]) -> None:
@@ -30,7 +53,7 @@ def _schema_cells(cfg: Config, scope: str, rows: Sequence[skeleton.Row]) -> None
 # the machine steps, by name: they write their document with no model call
 MACHINE: dict[str, Callable[[Config, str], None]] = {"schema-census": _census}
 # the machine checks of a document, by the name a step's ``check`` gives
-CHECKS: dict[str, Check] = {"schema": schemausage.problems}
+CHECKS: dict[str, Check] = {"schema": _schema, "library": _library, "reuse": _reuse}
 # what the machine writes again after a model run of a step with this check (its own cells)
 AFTER: dict[str, Callable[[Config, str, Sequence[skeleton.Row]], None]] = {"schema": _schema_cells}
 
@@ -65,6 +88,6 @@ def problems(
         if not step.check or step.check in done:
             continue
         done.add(step.check)
-        doc = sk.doc(step.document, scope).name
-        found += [f"{doc}: {p}" for p in CHECKS[step.check](cfg, scope, rows, known)]
+        doc = sk.doc(step.document, scope)
+        found += [f"{doc.name}: {p}" for p in CHECKS[step.check](cfg, scope, doc, rows, known)]
     return found
