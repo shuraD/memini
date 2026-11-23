@@ -276,6 +276,62 @@ def interface_problems(cfg: Config, rows: Sequence[skeleton.Row]) -> list[str]:
     return found
 
 
+_OLD_FUNCTION = re.compile(r"([\w./-]+\.py):([A-Za-z_][\w.]*)")  # file:function of the evidence
+_EVIDENCE = " (old code: "  # where a card line's old-code evidence starts (enqueue.card_text)
+
+
+def top_caller_problems(
+    cfg: Config, rows: Sequence[skeleton.Row], scope_text: str | None
+) -> list[str]:
+    """Return the top callers that are no interface entry.
+
+    A top caller serves an interface of the repository's or the old code's interface scan (its
+    function's name, or ``_<name>`` at its end), or a card of its row names an interface: the
+    card's old-code evidence first cites a function of ``[skeleton] entry_functions``, or its
+    line matches ``[skeleton] interface_words``. A card naming a plain function gives a core row
+    on the path of the top caller that calls it. Rows whose cards are not in ``scope_text`` (the
+    scope's card lines and evidence) are not asked; nothing is checked when ``[skeleton]
+    old_code`` is no folder.
+    """
+    sk = cfg.skeleton
+    old = sk.old_code
+    if scope_text is None or old is None or not old.is_dir():
+        return []
+    names = [n.replace("-", "_") for n in skeletonstats.interface_groups(cfg)]
+    lines = dict(re.findall(r"^([\w-]+): (.*)$", scope_text, re.MULTILINE))
+    words = re.compile(sk.interface_words) if sk.interface_words else None
+    found: list[str] = []
+    for r in rows:
+        function = r.name.rpartition(".")[2]
+        texts = [lines[c] for c in r.cards if c in lines]
+        served = any(function == n or function.endswith(f"_{n}") for n in names)
+        if not r.top or not texts or served:
+            continue
+        plain: list[str] = []
+        named = False
+        for text in texts:
+            line, _, evidence = text.partition(_EVIDENCE)
+            first = _OLD_FUNCTION.search(evidence)
+            if (first and first[2].rpartition(".")[2] in sk.entry_functions) or (
+                words and words.search(line)
+            ):
+                named = True
+            elif first and first[2].rpartition(".")[2] in _defined(old / first[1]):
+                plain.append(f"{first[1]}:{first[2]}")
+        if not named:
+            found.append(
+                f"line {r.line} {r.label}: a top caller but no interface entry (no interface of "
+                "the interface scan, no card naming a command, tool or API)"
+                + (
+                    f"; its card names the plain function {', '.join(plain)}: make it a core row "
+                    "on the path of the top caller that calls it"
+                    if plain
+                    else ""
+                )
+            )
+    return found
+
+
 def check(
     cfg: Config, scope: str, cards: Sequence[str], *, documents: bool = True
 ) -> tuple[list[skeleton.Row], skeleton.Report | None, list[str]]:
@@ -302,12 +358,15 @@ def check(
     differs = skeleton.compare(rows, source(cfg.repo, cfg.main_branch))
     problems += [f"card {c} has no function" for c in report.missing]
     problems += report.problems
-    problems += method_problems(cfg, sk.doc(KIND, scope), rows, card_evidence(cfg, scope, cards))
+    evidence = card_evidence(cfg, scope, cards)
+    problems += method_problems(cfg, sk.doc(KIND, scope), rows, evidence)
     problems += skeleton.unexplained(rows, differs, built=False)
     if sk.steps:  # the separate steps read the stored items from the rows
         problems += skeleton.rw_problems(rows)
         problems += layout.problems(cfg, sk.doc(KIND, scope), rows)
         problems += interface_problems(cfg, rows)
+        problems += top_caller_problems(cfg, rows, evidence)
+        problems += schemausage.skeleton_problems(cfg, scope, rows)
         if documents:
             problems += skeletonsteps.problems(cfg, scope, rows, known_ids(cfg, scope, cards))
     return rows, report, problems

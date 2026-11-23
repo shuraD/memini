@@ -142,6 +142,10 @@ class Skeleton:
     heartbeat_min: float = 3.0  # an agent run logs a heartbeat row this often (0: never)
     # interface kinds ([inventory.interfaces]) counted together in the stats, by group name
     interface_groups: Mapping[str, tuple[str, ...]] = dataclasses.field(default_factory=dict)
+    # a top caller's card names an interface when its old-code evidence first cites one of these
+    # functions, or its line matches interface_words (a regex; empty: never)
+    entry_functions: tuple[str, ...] = ()
+    interface_words: str = ""
 
     def doc(self, kind: str, scope: str) -> Path:
         """Return the path of the document of ``kind`` for ``scope``."""
@@ -180,6 +184,9 @@ class Inventory:
     stores: tuple[Store, ...] = ()
     notes_file: Path | None = None
     local_hosts: tuple[str, ...] = ()
+    # the KEY=value file that holds the stores' variables when the process was started without
+    # them (relative to the main checkout); empty: none
+    env_file: str = ""
     interfaces: Mapping[str, Interface] = dataclasses.field(default_factory=dict)  # by kind
     name_keywords: tuple[str, ...] = ()  # the keyword argument that names an interface
 
@@ -563,6 +570,8 @@ def _skeleton(
         interface_groups={
             str(k): tuple(str(x) for x in v) for k, v in raw.get("interface_groups", {}).items()
         },
+        entry_functions=_strs(raw, "entry_functions"),
+        interface_words=str(raw.get("interface_words", "")),
     )
     for role in (out.author, out.reviewer):
         if role not in roles:
@@ -609,6 +618,7 @@ def _inventory(repo: Path, raw: Mapping[str, Any]) -> Inventory:
         stores=tuple(stores),
         notes_file=_path(repo, str(notes)) if notes else None,
         local_hosts=_strs(raw, "local_hosts"),
+        env_file=str(raw.get("env_file", "")),
         interfaces={
             str(kind): Interface(calls=_strs(i, "calls"), decorators=_strs(i, "decorators"))
             for kind, i in raw.get("interfaces", {}).items()

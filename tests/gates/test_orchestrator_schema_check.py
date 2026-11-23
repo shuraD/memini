@@ -19,6 +19,9 @@ from tools.orchestrator import cli, config, schemausage, skeleton
 KNOWN = {"A1", "A2", "T-9"}
 READS_SCORE = SKELETON.replace(
     "| Entity.name, Entity.status |", "| Entity.name, Entity.status, Entity.score |"
+) + (  # every schema file item is declared (an undeclared one is the skeleton's problem)
+    "| V05 | src/app/link.py | link | def link(): | A1 | app.link:link | - | - "
+    "| Chunk.id, Entity.id, HAS_ENTITY.order | x |\n"
 )
 CLOSEST = "Ranks answers. Closest: Entity.name, Entity.id, Chunk.id"
 

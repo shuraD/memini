@@ -7,8 +7,10 @@ baseline, in today's tables or, where it has none, in the tables of a reference 
 (``OLD_SCHEMA``, ``OLD_LIBRARY``, numbered finding headings); a number a document does not have
 (no document) is ``None``. Top callers are also counted by the interface group (``[skeleton]
 interface_groups``) of the old or new interface their function serves, the rest as ``other``.
-One row per step says whether it is done and how many problems its check finds now. What each
-number means comes from ``[skeleton.stats]``.
+One row per step says whether it is done and how many problems its check finds now. A second
+table applies the owner's rule per node label and relationship type: its properties kept (KEEP +
+ADD), proposed for removal, with a lost reader, waiting, and the baseline's kept properties. What
+each number means comes from ``[skeleton.stats]``.
 """
 
 from __future__ import annotations
@@ -69,15 +71,123 @@ def _skeleton(verdict: re.Pattern[str], groups: dict[str, str], doc: Path) -> Co
     return found | {f"Functionality verdict {v}": n for v, n in verdicts.items()}
 
 
+def _schema_rows(doc: Path) -> list[tuple[str, str, int]]:
+    """Return (item, verdict, items it stands for) of each item row of a schema document.
+
+    A group row stands for its members (``<n> items:`` in its Old reader / writer cell); a
+    reference by hand gives its verdict as the first capitals of its last cell.
+    """
+    at, old = schemausage.HEADER.index("Verdict"), schemausage.HEADER.index("Old reader / writer")
+    cells = [[*r, *[""] * len(schemausage.HEADER)] for r in skeleton.table(doc, schemausage.HEADER)]
+    if cells:
+        return [
+            (c[0], c[at], int(m[1]) if (m := re.match(r"(\d+) items:", c[old])) else 1)
+            for c in cells
+        ]
+    words = [
+        (r[0], _VERDICT_WORDS.match(r[-1].strip("` "))) for r in skeleton.table(doc, OLD_SCHEMA)
+    ]
+    return [(item, w[0] if w else "", 1) for item, w in words]
+
+
 def _schema(doc: Path) -> Counts:
-    rows = skeleton.table(doc, schemausage.HEADER)
-    at = schemausage.HEADER.index("Verdict")
-    verdicts = Counter(r[at] for r in rows if len(r) > at and r[at])
-    if not rows:  # a reference by hand: the verdict is the first capitals of its last cell
-        rows = skeleton.table(doc, OLD_SCHEMA)
-        words = [_VERDICT_WORDS.match(r[-1].strip("` ")) for r in rows]
-        verdicts = Counter(w[0] for w in words if w)
+    rows = _schema_rows(doc)
+    verdicts = Counter(v for _, v, _ in rows if v)
     return {"Schema item rows": len(rows)} | {f"Schema verdict {v}": n for v, n in verdicts.items()}
+
+
+LABEL_HEADER = (
+    "Label / type",
+    "Properties kept (KEEP + ADD)",
+    "PROPOSE REMOVE",
+    "LOST READER",
+    "WAITING",
+    "Baseline properties",
+)
+
+
+def _column(verdict: str) -> str:
+    """Return the per-label column a property's verdict counts in ("": none)."""
+    if verdict in (schemausage.KEEP, schemausage.ADD):
+        return LABEL_HEADER[1]
+    if verdict == schemausage.LOST:
+        return LABEL_HEADER[3]
+    if verdict.startswith(schemausage.WAITING):
+        return LABEL_HEADER[4]
+    return LABEL_HEADER[2] if verdict.startswith(schemausage.REMOVE) else ""
+
+
+def per_label(doc: Path) -> dict[str, Counter[str]]:
+    """Return label or type -> column -> properties, from the schema document's item rows.
+
+    A property is ``<owner>.<name>`` (an allowed value is not counted); a group row
+    ``old-only:<owner>`` counts its members under its verdict.
+    """
+    found: dict[str, Counter[str]] = {}
+    for item, verdict, n in _schema_rows(doc) if doc.is_file() else ():
+        owner, dot, prop = item.removeprefix(schemausage.GROUP).partition(".")
+        group = item.startswith(schemausage.GROUP)
+        found.setdefault(owner, Counter())
+        if (dot and "=" not in prop) or group:
+            found[owner][_column(verdict)] += n
+    return found
+
+
+def _kind(name: str, kinds: dict[str, str]) -> str:
+    """Return node or relationship: the census kind, else the naming (an all-caps type)."""
+    kind = kinds.get(name, "")
+    return (
+        kind if kind in ("node", "relationship") else ("relationship" if name.isupper() else "node")
+    )
+
+
+def _totals(labels: dict[str, Counter[str]], kinds: dict[str, str]) -> Counts:
+    """Return the node labels, relationship types and properties kept."""
+    kept = [n for n, c in labels.items() if c[LABEL_HEADER[1]]]
+    return {
+        "Node labels kept": sum(_kind(n, kinds) == "node" for n in kept),
+        "Relationship types kept": sum(_kind(n, kinds) == "relationship" for n in kept),
+        "Properties kept": sum(c[LABEL_HEADER[1]] for c in labels.values()),
+    }
+
+
+def label_table(cfg: Config, scope: str, compare: Path | None) -> tuple[list[str], Counts, Counts]:
+    """Return the per-label table's lines and the totals of the pipeline and the baseline.
+
+    The baseline column counts the kept properties of each label in ``compare``'s document.
+    Without a schema document on either side there is no table and no total.
+    """
+    sk = cfg.skeleton
+    if "schema" not in sk.documents:
+        return [], {}, {}
+    doc = sk.doc("schema", scope)
+    base_doc = compare / doc.name if compare else None
+    if not doc.is_file() and not (base_doc and base_doc.is_file()):
+        return [], {}, {}
+    mine = per_label(doc)
+    base = per_label(base_doc) if base_doc else {}
+    kept = schemausage.load(cfg, scope)
+    kinds = {n: i.kind for n, i in (kept[0] if kept else {}).items()}
+    lines = ["", "## Stored items per label and type", "", "| " + " | ".join(LABEL_HEADER) + " |"]
+    lines.append("|" + "---|" * len(LABEL_HEADER))
+    total: Counter[str] = Counter()
+    for label in sorted({*mine, *base}):
+        got = mine.get(label, Counter())
+        total.update(got)
+        baseline = str(base[label][LABEL_HEADER[1]]) if label in base else NONE
+        lines.append(
+            f"| {label} | {' | '.join(str(got[h]) for h in LABEL_HEADER[1:5])} | {baseline} |"
+        )
+    base_total = str(sum(c[LABEL_HEADER[1]] for c in base.values())) if base else NONE
+    lines.append(
+        f"| Total | {' | '.join(str(total[h]) for h in LABEL_HEADER[1:5])} | {base_total} |"
+    )
+    base_found = base_doc is not None and base_doc.is_file()
+    return (
+        lines,
+        _totals(mine, kinds) if doc.is_file() else {},
+        _totals(base, {}) if base_found else {},
+    )
 
 
 def _named(cell: str) -> str:
@@ -165,6 +275,9 @@ def write(
     sk = cfg.skeleton
     mine = counts(cfg, sk.dir, scope, verdict)
     base = counts(cfg, compare, scope, verdict) if compare else {}
+    labels, totals, base_totals = label_table(cfg, scope, compare)
+    mine |= totals
+    base |= base_totals if base else {}
     names = list(dict.fromkeys([*mine, *base]))
     lines = [f"# Skeleton stats: {scope}", "", "| " + " | ".join(HEADER) + " |"]
     lines.append("|" + "---|" * len(HEADER))
@@ -173,6 +286,7 @@ def write(
         lines.append(f"| {name} | {' | '.join(cells)} | {_meaning(cfg, name)} |")
     for name, value in steps:
         lines.append(f"| {name} | {value} | {NONE} | {_meaning(cfg, name)} |")
+    lines += labels
     out = sk.dir / sk.stats_document.format(scope=scope)
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return out

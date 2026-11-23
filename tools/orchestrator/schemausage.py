@@ -19,14 +19,17 @@ document, one row per item:
 
 The machine fills Item, Source, Old reader / writer, New reader / New writer from the
 skeleton's Reads and Writes (``<row id> <function>``), the Verdict (``verdict``) and the summary.
-What it is for, Card and Reader kind are the review's; a re-run keeps them, and keeps every row
-of the table the census does not list. ``problems`` is ``schema-check``: the document against the
-census, the skeleton and the cards.
+What it is for, Card and Reader kind are the review's; a re-run keeps them. A row of the table
+the census does not list (an item no source knows and no skeleton row declares) is dropped,
+never turned into an ADD. ``problems`` is ``schema-check``: the document against the census, the
+skeleton and the cards. ``skeleton_problems`` is the skeleton check's part: a Note naming a stored
+item its row does not declare, and a written new item no row reads.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import difflib
 import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
@@ -57,6 +60,7 @@ REVIEW_CELLS = ("What it is for", "Card", "Reader kind")
 SUMMARY = ("Verdict", "Count")
 KINDS = ("decides", "answers", "reports")  # a reader of kind decides or answers keeps the item
 KEEP, ADD, WAITING = "KEEP", "ADD", "WAITING"
+UNDECLARED = "UNDECLARED"  # a schema file item no skeleton row reads or writes: the skeleton's
 REMOVE, LOST = "PROPOSE REMOVE", "PROPOSE REMOVE + LOST READER"
 CLOSEST = 3  # an ADD names this many existing items it was compared with
 _CLOSEST = re.compile(r"\bClosest:\s*([^;|]*)")
@@ -114,7 +118,9 @@ def from_store(cfg: Config, env: Mapping[str, str]) -> tuple[dict[str, str], str
     if store is None or not store.census:
         return {}, f"live store {cfg.census.store or '-'}: no census query configured"
     asked = inventory._ask(
-        dataclasses.replace(store, queries=store.census), cfg.inventory.local_hosts, env
+        dataclasses.replace(store, queries=store.census),
+        cfg.inventory.local_hosts,
+        inventory.store_env(cfg, env),
     )
     found: dict[str, str] = {}
     for rows in asked.get("results", {}).values():
@@ -126,7 +132,10 @@ def from_store(cfg: Config, env: Mapping[str, str]) -> tuple[dict[str, str], str
             if row.get("property"):
                 found[f"{row['name']}.{row['property']}"] = f"{kind} property"
     note = f"live store {store.name}: {asked['state']}"
-    return found, note + (f" ({asked['error']})" if asked.get("error") else "")
+    note += f" ({asked['error']})" if asked.get("error") else ""
+    if asked["state"] != "reachable":
+        note += " - the live store was NOT read: no item comes from it"
+    return found, note
 
 
 def declared(rows: Sequence[skeleton.Row], item: str) -> tuple[list[str], list[str]]:
@@ -138,6 +147,18 @@ def declared(rows: Sequence[skeleton.Row], item: str) -> tuple[list[str], list[s
     readers = [f"{r.id} {r.name}" for r in rows if names & set(r.reads)]
     writers = [f"{r.id} {r.name}" for r in rows if names & set(r.writes)]
     return readers, writers
+
+
+def declarers(rows: Sequence[skeleton.Row], item: str) -> list[str]:
+    """Return the rows that read or write ``item`` or one of its properties (a label's)."""
+    base = item.partition("=")[0]
+    return [
+        f"{r.id} {r.name}"
+        for r in rows
+        if any(
+            n.partition("=")[0] == base or n.startswith(f"{base}.") for n in (*r.reads, *r.writes)
+        )
+    ]
 
 
 def census(
@@ -266,12 +287,21 @@ def _cell(text: str) -> str:
     return " ".join(text.replace("|", "\\|").split())
 
 
-def verdict(cfg: Config, item: Item | None, row: Mapping[str, str], readers: Sequence[str]) -> str:
+def verdict(
+    cfg: Config,
+    item: Item | None,
+    row: Mapping[str, str],
+    readers: Sequence[str],
+    by: Sequence[str] = (),
+) -> str:
     """Return the machine's verdict of one item row.
 
     A Card cell naming an open decision is WAITING <decision>; an item no source knows is ADD;
-    a new reader of kind decides or answers KEEPs it; an old reader with no new reader is
-    PROPOSE REMOVE + LOST READER; readers that only report, or none, PROPOSE REMOVE.
+    an item of the schema file no skeleton row reads or writes (``by``: ``declarers``; a label
+    is declared by its properties) is UNDECLARED (the skeleton must declare it, the review
+    cannot judge it); a new reader of kind decides or answers KEEPs it;
+    an old reader with no new reader is PROPOSE REMOVE + LOST READER; readers that only report,
+    or none, PROPOSE REMOVE.
     """
     open_decision = (
         re.search(cfg.census.decision, row.get("Card", "")) if cfg.census.decision else None
@@ -280,6 +310,8 @@ def verdict(cfg: Config, item: Item | None, row: Mapping[str, str], readers: Seq
         return f"{WAITING} {open_decision[0]}"
     if item is None or item.sources == ["new"]:
         return ADD
+    if "schema" in item.sources and not by:
+        return UNDECLARED
     kinds = set(re.findall(r"\w+", row.get("Reader kind", "")))
     if readers and kinds & set(KINDS[:2]):
         return KEEP
@@ -301,22 +333,21 @@ def table(
     rows: Sequence[skeleton.Row],
     kept: Mapping[str, Mapping[str, str]],
 ) -> list[dict[str, str]]:
-    """Return the section's rows: the census items, then every other row the document holds.
+    """Return the section's rows: one per census item (a row of an item it lacks is dropped).
 
     The machine cells come from the census and the skeleton; the review's cells are kept.
     """
     out: list[dict[str, str]] = []
-    for name in [*items, *(k for k in kept if k not in items)]:
-        item = items.get(name)
+    for name, item in items.items():
         readers, writers = declared(rows, name)
         old = kept.get(name, {})
         row = {h: old.get(h, "") for h in HEADER}
         row["Item"] = name
-        row["Source"] = ", ".join(item.sources) if item else old.get("Source", "") or "new"
-        row["Old reader / writer"] = _old(item) if item else "-"
+        row["Source"] = ", ".join(item.sources)
+        row["Old reader / writer"] = _old(item)
         row["New reader"] = ", ".join(readers) or "-"
         row["New writer"] = ", ".join(writers) or "-"
-        row["Verdict"] = verdict(cfg, item, row, readers)
+        row["Verdict"] = verdict(cfg, item, row, readers, declarers(rows, name))
         out.append(row)
     return out
 
@@ -420,7 +451,12 @@ def _row_problems(
         if k not in (*KINDS, "-")
     ]
     item = items.get(name)
-    want_verdict = verdict(cfg, item, row, readers)
+    want_verdict = verdict(cfg, item, row, readers, declarers(rows, name))
+    if want_verdict == UNDECLARED:
+        found.append(
+            f"{where}: undeclared - an item of the schema file no skeleton row reads or writes "
+            f"{skeleton.OWNED}"
+        )
     if row["Verdict"] != want_verdict:
         found.append(
             f"{where}: the verdict is {row['Verdict']!r}, the machine's is {want_verdict!r}"
@@ -464,15 +500,90 @@ def problems(cfg: Config, scope: str, rows: Sequence[skeleton.Row], known: set[s
         f"item {n} of the census has no row (dropped or merged)" for n in items if n not in listed
     ]
     table_rows = doc_rows(doc)
+    found += [
+        f"item {n} is not in the census and no skeleton row declares it: a stale row, drop it"
+        for n in table_rows
+        if n not in items
+    ]
+    table_rows = {n: r for n, r in table_rows.items() if n in items}
     for name, row in table_rows.items():
         found += _row_problems(cfg, name, row, items=items, rows=rows, known=known)
     summary = {c[0]: c[1] for c in skeleton.table(doc, SUMMARY) if len(c) > 1}
     computed = counts(
-        {**r, "Verdict": verdict(cfg, items.get(n), r, declared(rows, n)[0])}
+        {**r, "Verdict": verdict(cfg, items[n], r, declared(rows, n)[0], declarers(rows, n))}
         for n, r in table_rows.items()
     )
     for key in sorted({*computed, *summary}):
         given, rows_give = summary.get(key, "0"), computed.get(key, 0)
         if given != str(rows_give):
             found.append(f"summary: {key} counts {given}, the rows give {rows_give}")
+    return found
+
+
+_MENTION = re.compile(r"(?<![\w./:])[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?(?![\w(])")
+_NAMED_KINDS = ("node property", "relationship property", "relationship")  # a Note names these
+
+
+def known_items(cfg: Config, scope: str) -> dict[str, str]:
+    """Return item -> kind of every stored item a source knows, without asking the store.
+
+    The schema files, the scope's kept census (its new items left out, a group's members in)
+    and the old code's query strings under their new names.
+    """
+    found = dict(from_schema(cfg))
+    kept = load(cfg, scope)
+    for name, item in (kept[0] if kept else {}).items():
+        if item.sources != ["new"]:
+            found.setdefault(name, item.kind)
+            found.update({m: "old" for m in item.members if m not in found})
+    old, c = cfg.skeleton.old_code, cfg.census
+    if old is not None and old.is_dir():
+        uses = cypherscan.scan(old, cfg.skeleton.old_code_skip, c.writer_clauses, c.reader_clauses)
+        for name, u in uses.items():
+            found.setdefault(cypherscan.rename(name, c.renames), u.kind)
+    return found
+
+
+def _existing(name: str, known: Mapping[str, str]) -> bool:
+    base = name.partition("=")[0]
+    dynamic = f"{base.partition('.')[0]}.{cypherscan.DYNAMIC}"
+    return base in known or ("." in base and dynamic in known)
+
+
+def skeleton_problems(cfg: Config, scope: str, rows: Sequence[skeleton.Row]) -> list[str]:
+    """Return the skeleton rows that do not declare the stored items they use (the stage check).
+
+    A row's Note naming a known property or relationship type (``Label.property``, ``REL_TYPE``)
+    that its Reads and Writes do not list is refused (an interface row, which calls a core row,
+    is not asked). A Writes item no source knows that no row reads is added functionality
+    without a reader: it is refused, naming the closest existing items.
+    """
+    known = known_items(cfg, scope)
+    ids = {r.id for r in rows if r.id}
+    read = {n.partition("=")[0] for r in rows for n in r.reads}
+    found: list[str] = []
+    for r in rows:
+        where = f"line {r.line} {r.label}"
+        own = {n.partition("=")[0] for n in (*r.reads, *r.writes)}
+        owners = {n.partition(".")[0] for n in own}
+        if skeleton.core_row(r, ids) is None:
+            named = dict.fromkeys(m[0] for m in _MENTION.finditer(r.note))
+            found += [
+                f"{where}: the Note names the stored item {m}, which its Reads and Writes do "
+                "not list"
+                for m in named
+                if known.get(m) in _NAMED_KINDS
+                and m not in own
+                and not ("." not in m and m in owners)
+            ]
+        for name in r.writes:
+            base = name.partition("=")[0]
+            if _existing(name, known) or base in read:
+                continue
+            closest = difflib.get_close_matches(base, list(known), n=CLOSEST, cutoff=0)
+            found.append(
+                f"{where}: writes {name}, which neither the schema file nor the census knows "
+                "and no row reads: added functionality without a reader; use an existing item "
+                f"(closest: {', '.join(closest) or '-'}) or add the row that reads it"
+            )
     return found

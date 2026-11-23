@@ -124,7 +124,7 @@ def test_the_live_census_adds_the_store_s_items(
 def test_the_document_gets_machine_cells_and_keeps_the_review_s(tmp_path: Path) -> None:
     """Rule: the machine fills Item, Source, Old reader / writer, New reader and New writer
     (``<row id> <function>``, an allowed value through its property); a re-run keeps the
-    review's cells, rows the census does not list, and the text around the section."""
+    review's cells and the text around the section; a row the census does not list is dropped."""
     cfg = _cfg(tmp_path)
     schemausage.take(cfg, "v1", {})
     rows = _table(cfg)
@@ -147,8 +147,7 @@ def test_the_document_gets_machine_cells_and_keeps_the_review_s(tmp_path: Path) 
     schemausage.take(cfg, "v1", {})
     rows = _table(cfg)
     assert rows["Entity.name"]["What it is for"] == "Shown in answers"
-    assert rows["Entity.summary"]["Reader kind"] == "answers"
-    assert rows["Entity.summary"]["Source"] == "new"
+    assert "Entity.summary" not in rows
     after = doc.read_text()
     assert after.startswith("Intro kept.\n")
     assert after.endswith("After kept.\n")

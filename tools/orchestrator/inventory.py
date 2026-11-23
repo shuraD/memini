@@ -219,6 +219,8 @@ def _ask(store: Store, local: Iterable[str], env: Mapping[str, str]) -> dict[str
     if not uri:
         return {"state": "skipped", "error": f"{store.uri_env} is not set"}
     host = urlsplit(uri).hostname or ""
+    if not host:
+        return {"state": "refused", "error": f"{store.uri_env} names no host (<scheme>://<host>)"}
     if host not in local:
         return {"state": "refused", "error": f"host {host!r} is not a local host"}
     auth = (
@@ -256,6 +258,39 @@ def _ask(store: Store, local: Iterable[str], env: Mapping[str, str]) -> dict[str
     }
 
 
+def _key_values(path: Path, keys: Iterable[str]) -> dict[str, str]:
+    """Return the values of ``keys`` in a ``KEY=value`` file (no other line is kept)."""
+    want, found = set(keys), {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        name, sep, value = line.strip().removeprefix("export ").partition("=")
+        if sep and name.strip() in want:
+            found[name.strip()] = value.strip().strip("\"'")
+    return found
+
+
+def store_env(cfg: Config, env: Mapping[str, str]) -> Mapping[str, str]:
+    """Return the environment the stores are asked with (``env``, completed from a file).
+
+    For each store whose URI ``env`` gives with no host, the store's URI, user and password come
+    from ``[inventory] env_file``, looked up in the repository, then in its main checkout (a
+    worktree has none).
+    """
+    rel = cfg.inventory.env_file
+    missing = [s for s in cfg.inventory.stores if not urlsplit(env.get(s.uri_env, "")).hostname]
+    if not rel or not missing:
+        return env
+    bases = [cfg.repo]
+    common = cfg.repo / ".git"
+    if common.is_file():  # a worktree: .git names its folder inside the main checkout's .git
+        text = common.read_text(encoding="utf-8").partition("gitdir:")[2].strip()
+        bases.append(Path(text).parent.parent.parent)
+    path = next((b / rel for b in bases if (b / rel).is_file()), None)
+    if path is None:
+        return env
+    keys = [k for s in missing for k in (s.uri_env, s.user_env, s.password_env) if k]
+    return {**env, **_key_values(path, keys)}
+
+
 def store_names(inv: Mapping[str, Any]) -> dict[str, set[str]]:
     """Return per store the ``name`` values of its query results (procedures, functions, ...)."""
     out: dict[str, set[str]] = {}
@@ -280,7 +315,10 @@ def build(cfg: Config, env: Mapping[str, str]) -> tuple[Path, Path]:
         "built": datetime.now(UTC).isoformat(timespec="seconds"),
         "python": seen[STDLIB]["version"],
         "distributions": dict(sorted(seen.items())),
-        "stores": {s.name: _ask(s, cfg.inventory.local_hosts, env) for s in cfg.inventory.stores},
+        "stores": {
+            s.name: _ask(s, cfg.inventory.local_hosts, store_env(cfg, env))
+            for s in cfg.inventory.stores
+        },
         "notes_file": str(notes or ""),
         "notes": notes.read_text(encoding="utf-8") if notes and notes.is_file() else "",
     }

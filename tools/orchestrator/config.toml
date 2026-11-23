@@ -255,6 +255,11 @@ heartbeat_min = 3             # a running agent logs a heartbeat ops row this of
 # interface kinds ([inventory.interfaces]) whose top callers the stats count together; the rest
 # are "other"
 interface_groups = { MCP = ["tool", "resource"] }
+# a top caller is an interface entry: its function serves an interface of the interface scan,
+# or a card of its row names one: the card's old-code evidence first cites one of these
+# functions, or its line matches interface_words. A card naming a plain function is a core row.
+entry_functions = ["main"]
+interface_words = '(?i)\b(command|CLI|tool|script|console|REPL|server|API|endpoint|benchmark|migration|setup step)\b'
 
 # What each number of the stats summary means, by its name; a family (its first words) gives
 # {value} the rest of the name. Every number is counted from table rows, never from words.
@@ -271,6 +276,9 @@ interface_groups = { MCP = ["tool", "resource"] }
 "Library functions reviewed" = "rows of the library review's verdict table"
 "Library verdict" = "library review rows with the verdict {value}"
 "Library lines saved" = "sum of the library review's Lines saved cells"
+"Node labels kept" = "node labels with a property the schema document keeps (KEEP or ADD)"
+"Relationship types kept" = "relationship types with a property the schema document keeps (KEEP or ADD)"
+"Properties kept" = "label and type properties of the schema document with the verdict KEEP or ADD"
 "Reuse open findings" = "rows of the reuse review's findings table"
 "Reuse past merges" = "rows of the reuse review's Old functions table"
 "Step" = "step {value}: done (its document written, its check passed when it last ran) or not, and the problems its check finds now"
@@ -354,6 +362,9 @@ sources = ["uv.lock", "pyproject.toml"] # they declare the environment: a newer 
 # syntax features per store version that introspection cannot list (kept by hand)
 notes_file = "config/store-notes.md"
 local_hosts = ["localhost", "127.0.0.1", "::1"]  # a store is asked only on this machine (rule 7)
+# where a store's URI, user and password are read when the process has no usable URI (a step run
+# by hand without --env-file): this KEY=value file of the main checkout, as the sandbox does
+env_file = "deploy/.env"
 # the keyword argument that names an interface: <x>.tool(name="name"), Tool(name="name")
 name_keywords = ["name"]
 

@@ -71,11 +71,14 @@ class Stage:
 
     def __init__(self, base: config.Config, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
         base.version_file.write_text(VERSIONS)
+        schema = base.repo.parent / "stage-schema.yaml"  # only the items the skeleton declares
+        schema.write_text("nodes:\n  Entity:\n    properties: [name]\n")
         over = {
             "repo": str(base.repo),
             "cards_dir": str(base.cards_dir),
             "state_dir": str(base.state_dir),
             "layout": {"layers": ["memini"]},  # this project's code sits in src/memini/
+            "schema_census": {"files": [str(schema)]},
         }
         self.over = ["--config-json", json.dumps(over)]
         self.cfg = config.load_config(base.repo, overrides=over)

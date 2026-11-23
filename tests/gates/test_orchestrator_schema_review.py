@@ -82,7 +82,7 @@ def test_the_review_is_its_own_run_and_the_machine_keeps_its_cells(
 
     rows = schemausage.doc_rows(r.cfg.skeleton.doc("schema", "baseline"))
     assert rows["Chunk"]["What it is for"] == ""  # back, with the review's cells empty
-    assert rows["Chunk"]["Verdict"] == "PROPOSE REMOVE"  # no new reader: not the model's KEEP
+    assert rows["Chunk"]["Verdict"] == "UNDECLARED"  # no skeleton row: not the model's KEEP
     assert rows["Entity.name"]["Verdict"] == "KEEP"  # read by F1, kind decides
     assert any("item Chunk: What it is for is empty" in p for p in found)
     assert all(p.startswith("SCHEMA-USAGE-baseline.md: ") for p in found)

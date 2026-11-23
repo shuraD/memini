@@ -52,12 +52,18 @@ class Flow:
 
     def __init__(self, base: config.Config, monkeypatch: pytest.MonkeyPatch) -> None:
         base.version_file.write_text(VERSIONS)
+        schema = base.repo.parent / "flow-schema.yaml"  # only the items the skeleton declares
+        schema.write_text(
+            "nodes:\n  Entity:\n    properties: [name]\n"
+            "relationships:\n  HAS_CHUNK:\n    properties: [order]\n"
+        )
         self.over: dict[str, Any] = {
             "repo": str(base.repo),
             "cards_dir": str(base.cards_dir),
             "state_dir": str(base.state_dir),
             "skeleton": {"steps": STEPS},
             "layout": {"layers": ["memini"]},
+            "schema_census": {"files": [str(schema)]},
         }
         self.cfg = config.load_config(base.repo, overrides=self.over)
         for store in self.cfg.inventory.stores:  # no live store in a test
