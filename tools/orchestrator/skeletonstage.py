@@ -87,6 +87,7 @@ def digest(cfg: Config, scope: str) -> str:
 
 VERDICT = re.compile(r"\b(REUSE|EXTEND|NEW)\b")
 ENTRY_TABLE = ("Entry point", "Function", "Top caller row")
+OLD_TABLE = ("Old command", "Top caller row", "Why")
 
 
 def method_problems(cfg: Config, doc: Path, rows: Sequence[skeleton.Row]) -> list[str]:
@@ -94,7 +95,8 @@ def method_problems(cfg: Config, doc: Path, rows: Sequence[skeleton.Row]) -> lis
 
     Once the inventory is built: every Note starts with its functionality line and gives a
     verdict REUSE, EXTEND or NEW, and an inventory entry a Note cites exists. Always: every entry
-    point of the repository is in the entry point table or is a top caller.
+    point of the repository is in the entry point table or is a top caller, and every command of
+    the old code has a top caller of its own (``old_command_problems``).
     """
     found: list[str] = []
     inv = inventory.load(cfg) or {}
@@ -119,6 +121,42 @@ def method_problems(cfg: Config, doc: Path, rows: Sequence[skeleton.Row]) -> lis
             found.append(
                 f"entry point {name} ({at}) is neither in the entry point table nor a top caller"
             )
+    return found + old_command_problems(cfg, doc, rows)
+
+
+def old_command_problems(cfg: Config, doc: Path, rows: Sequence[skeleton.Row]) -> list[str]:
+    """Return the old code's commands that have no top caller of their own in the document.
+
+    The commands are the entry points of ``[skeleton] old_code``, found as the repository's are
+    (``inventory.entry_points``). A command is served by a top caller whose function has its name
+    (dashes as underscores) or ends in ``_<name>``, or by a row of the old command table that
+    names a top caller row and gives the reason. Nothing is checked when old_code is no folder.
+    """
+    old = cfg.skeleton.old_code
+    if old is None or not old.is_dir():
+        return []
+    tops = {r.id: r.name.rpartition(".")[2] for r in rows if r.top}
+    table: dict[str, tuple[str, str]] = {}
+    for cells in skeleton.table(doc, OLD_TABLE):
+        command, row_id, why = [*cells, "", "", ""][:3]
+        if command.split():  # "group add" or "add": the command is its last word
+            table.setdefault(command.split()[-1], (row_id, why.strip(" -")))
+    found: list[str] = []
+    for name, at in inventory.entry_points(cfg, old).items():
+        own = name.replace("-", "_")
+        if any(f == own or f.endswith(f"_{own}") for f in tops.values()):
+            continue
+        row_id, why = table.get(name, ("", ""))
+        where = f"old command {name} ({at})"
+        if not row_id:
+            found.append(
+                f"{where} has no top caller of its own and no row in the old command table "
+                f"({' | '.join(OLD_TABLE)})"
+            )
+        elif row_id not in tops:
+            found.append(f"{where}: row {row_id} of the old command table is not a top caller")
+        elif not why:
+            found.append(f"{where}: the old command table gives no reason why {row_id} serves it")
     return found
 
 

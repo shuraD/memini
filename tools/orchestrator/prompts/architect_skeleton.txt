@@ -31,6 +31,8 @@ How to work
 - Each sub-command or option of a command that starts a different flow is its own top caller, with its own flow. A guard a card asks for on writes is named in the flow of every top caller whose flow writes.
 - List every entry point of the application (the packaging entry points and every sub-command registered in the code) in one table whose first three columns are exactly these (more columns may follow, such as its use in the old code); the machine check refuses an entry point found in the code that is neither in this table nor a top caller:
 | Entry point | Function | Top caller row |
+- Every command of the old code (its packaging scripts and every sub-command it registers, each sub-command of a group included) has a top caller of its own: a top caller row whose function has the command's name (dashes as underscores), or ends in _<name>. When one top caller serves an old command on purpose, say so in one table whose first three columns are exactly these: the command, the id of the top caller row that serves it, and why. The machine check refuses an old command with neither:
+| Old command | Top caller row | Why |
 - Every write goes through one gateway row that calls the write guard; every writer row is used only by that gateway.
 - Every claim carries its evidence: a card id, an old-code file and line, a file and line of an installed package, or a read-only query you ran. What you could not check is listed as not verified, never stated as fact.
 

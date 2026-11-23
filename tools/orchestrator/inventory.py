@@ -342,9 +342,9 @@ def load(cfg: Config) -> dict[str, Any] | None:
 
 
 # ------------------------------------------------------------------ resolving names
-def _sources(cfg: Config) -> Iterator[tuple[Path, str]]:
-    """Yield each Python file of the repository's source roots with its import name."""
-    for root in (cfg.repo / d for d in cfg.inventory.src_dirs):
+def _sources(cfg: Config, base: Path | None = None) -> Iterator[tuple[Path, str]]:
+    """Yield each Python file of the source roots of the repository (or ``base``) with its name."""
+    for root in ((base or cfg.repo) / d for d in cfg.inventory.src_dirs):
         for f in sorted(root.rglob("*.py")) if root.is_dir() else []:
             name = _module_name(f.relative_to(root).parts)
             if name:
@@ -486,15 +486,17 @@ def used(cfg: Config) -> dict[str, str]:
     return out
 
 
-def entry_points(cfg: Config) -> dict[str, str]:
+def entry_points(cfg: Config, base: Path | None = None) -> dict[str, str]:
     """Return the application's entry points: name -> its target or ``file:line``.
 
     They are the packaging entry points of ``pyproject.toml`` and every sub-command the sources
     register (a call of ``[inventory] command_calls`` with a literal name, or a function
-    decorated by ``command_decorators``: the literal name, else the function's name).
+    decorated by ``command_decorators``: the literal name, else the function's name). ``base``
+    reads another code tree with the same layout (the old code) instead of the repository.
     """
+    base = base or cfg.repo
     out: dict[str, str] = {}
-    py = cfg.repo / "pyproject.toml"
+    py = base / "pyproject.toml"
     project = (
         tomllib.loads(py.read_text(encoding="utf-8")).get("project", {}) if py.is_file() else {}
     )
@@ -504,12 +506,12 @@ def entry_points(cfg: Config) -> dict[str, str]:
         *project.get("entry-points", {}).values(),
     ):
         out.update({str(k): str(v).split("[")[0].strip() for k, v in group.items()})
-    for f, _ in _sources(cfg):
+    for f, _ in _sources(cfg, base):
         tree = _parse(f)
         for node in ast.walk(tree) if tree else ():
             name = _command(node, cfg.inventory.command_calls, cfg.inventory.command_decorators)
             if name:
-                out.setdefault(name, f"{f.relative_to(cfg.repo)}:{getattr(node, 'lineno', 0)}")
+                out.setdefault(name, f"{f.relative_to(base)}:{getattr(node, 'lineno', 0)}")
     return out
 
 
