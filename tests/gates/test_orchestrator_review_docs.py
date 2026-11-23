@@ -188,7 +188,9 @@ def test_each_review_is_its_own_run_writing_only_its_document(
     assert argv[argv.index("--max-budget-usd") + 1] == st.budget_usd
     assert own in prompt and "The skeleton document:" not in prompt
     assert f"docs-check baseline --step {step}" in prompt
-    assert w.cfg.skeleton.doc(kind, "baseline").read_text() == w.text
+    head, _, written = w.cfg.skeleton.doc(kind, "baseline").read_text().partition("\n")
+    assert head.startswith(f"<!-- prompt-fingerprint: {st.prompt} sha256:")  # item 6
+    assert written == w.text
     if step == "library-review":
         assert f"--names-from {w.cfg.skeleton.doc(kind, 'baseline')}" in prompt
     assert found == []

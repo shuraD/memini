@@ -50,6 +50,7 @@ from tools.orchestrator.executor import executor_for
 KIND = "skeleton"  # to the author: draft the documents, or revise them (the text is the comments)
 REVIEW = "skeleton_review"  # to the reviewer: judge the skeleton against the cards
 PROMPT = "architect_skeleton"  # the skeleton draft's prompt file
+FIRST = "the first draft"  # the mode of a run that starts its documents from nothing
 ENGINE_ROLE = "architect"  # the engine command of the author's run (config: engines.<name>)
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -230,13 +231,52 @@ def kpi(cfg: Config) -> str:
     return next((p.strip() for p in parts if p.startswith(sk.kpi_heading)), "none given")
 
 
+def _values(
+    cfg: Config, scope: str, cards: Sequence[str], step: str, own: Sequence[str]
+) -> dict[str, str]:
+    """Return the prompt values a run of ``step`` shares with every other step's run."""
+    sk = cfg.skeleton
+    docs = {k: sk.doc(k, scope) for k in sk.documents}
+    command = ["uv", "run", "python", "-m", "tools.orchestrator"]
+    if step == KIND:
+        argv_check = [*command, "skeleton-check", scope, "--doc", str(docs[KIND]), "--repo"]
+    else:
+        argv_check = [*command, "docs-check", scope, "--step", step]
+    argv_check += ["--cards", ",".join(cards)] if cards else []
+    note = "  (before the stubs exist, a planned file or function reported as missing is expected)"
+    return {
+        "scope": scope,
+        "cards": ", ".join(cards) or f"every card line of the section {scope} of the Version file",
+        "version_file": str(cfg.version_file),
+        "cards_dir": str(cfg.cards_dir),
+        "inventories": str(sk.inventories),
+        "old_code": str(sk.old_code or "none"),
+        "repo": str(cfg.repo),
+        "kpi": kpi(cfg),
+        "documents": "\n".join(f"- {docs[k]}" for k in own),
+        "doc": str(docs[own[0]]),
+        "census": str(schemausage.path(cfg, scope)),
+        "check_command": " ".join(argv_check) + (note if step == KIND else ""),
+        "names_command": " ".join([*command, "inventory-check", "--names-from", str(docs[own[0]])]),
+        **{f"doc_{k}": str(p) for k, p in docs.items()},
+    }
+
+
 # ------------------------------------------------------------------ step 2: the author
 def _run(
-    cfg: Config, scope: str, cards: Sequence[str], feedback: str, step: str = KIND
+    cfg: Config,
+    scope: str,
+    cards: Sequence[str],
+    feedback: str,
+    step: str = KIND,
+    *,
+    mode: str = "",
 ) -> list[str]:
     """Run the author's agent once for ``step``; return the problems of the run itself.
 
-    ``step`` is the skeleton draft or a later step with a prompt. The agent's working directory
+    ``step`` is the skeleton draft or a later step with a prompt; ``mode`` forces the first
+    draft (default: revise a document that exists). Every document the run may write is then
+    stamped with the fingerprint of its prompt files. The agent's working directory
     is the repository (so it can run the read-only check); the guard hook lets it write only the
     step's documents (the skeleton draft: every document, or only the skeleton when later steps
     write the others), read nothing private, and name only paths of the repository and the
@@ -273,40 +313,13 @@ def _run(
         allow_read=[full.parent],
     )
     settings_path.write_text(engine.json_text(settings), encoding="utf-8")
-    command = ["uv", "run", "python", "-m", "tools.orchestrator"]
-    argv_check = [*command, "skeleton-check", scope]
-    argv_check += ["--doc", str(docs[KIND]), "--repo"]
-    argv_check += ["--cards", ",".join(cards)] if cards else []
-    if step != KIND:
-        argv_check = [*command, "docs-check", scope, "--step", step]
-        argv_check += ["--cards", ",".join(cards)] if cards else []
-    argv_names = [*command, "inventory-check"]
-    argv_names += ["--names-from", str(docs[own[0]])]
-    values = {
-        "scope": scope,
-        "cards": ", ".join(cards) or f"every card line of the section {scope} of the Version file",
-        "mode": "revise the documents" if docs[own[0]].is_file() else "the first draft",
-        "version_file": str(cfg.version_file),
-        "cards_dir": str(cfg.cards_dir),
-        "inventories": str(sk.inventories),
-        "old_code": str(sk.old_code or "none"),
-        "repo": str(cfg.repo),
-        "kpi": kpi(cfg),
-        "inventory": str(full),
-        "inventory_summary": str(summary),
-        "documents": "\n".join(f"- {docs[k]}" for k in own),
-        "doc": str(docs[own[0]]),
-        "census": str(schemausage.path(cfg, scope)),
-        "feedback": feedback,
-        "check_command": " ".join(argv_check)
-        + (
-            "  (before the stubs exist, a planned file or function reported as missing is expected)"
-            if step == KIND
-            else ""
-        ),
-        "names_command": " ".join(argv_names),
-        **{f"doc_{k}": str(p) for k, p in docs.items()},
-    }
+    values = _values(cfg, scope, cards, step, own)
+    values.update(
+        mode=mode or ("revise the documents" if docs[own[0]].is_file() else FIRST),
+        feedback=feedback,
+        inventory=str(full),
+        inventory_summary=str(summary),
+    )
     rules = sk.step[step].rules if step != KIND else ""
     values["rules"] = engine.render(cfg, rules, **values).strip() if rules else ""
     values["document_rules"] = skeletonsteps.document_rules(cfg, values)
@@ -351,6 +364,10 @@ def _run(
     (run_dir / f"{n:02d}.log").write_text(
         f"exit {res.code}\ncost_usd {cost}\n{text}{res.stderr}", encoding="utf-8"
     )
+    value = skeletonsteps.fingerprint(cfg, skeletonsteps.prompt_files(cfg, step, PROMPT))
+    for k in own:
+        if docs[k].is_file():
+            skeletonsteps.stamp(docs[k], value)
     if gitops.out(cfg.repo, "status", "--porcelain") != before:
         return ["the run changed files of the repository: it may write only its documents"]
     return []
@@ -382,11 +399,18 @@ def run_step(cfg: Config, scope: str, cards: Sequence[str], step: str) -> list[s
     if not st.prompt:
         skeletonsteps.MACHINE[step](cfg, scope)
     else:
-        feedback = "none"
-        if sk.doc(st.document, scope).is_file():
+        feedback, mode = "none", ""
+        files = skeletonsteps.prompt_files(cfg, step, PROMPT)
+        if skeletonsteps.stale(sk.doc(st.document, scope), skeletonsteps.fingerprint(cfg, files)):
+            to_history(cfg, scope, [st.document], why=f"{step}: its prompt changed")
+            for other, o in sk.step.items():  # the machine's part of the document, again
+                if o.document == st.document and not o.prompt:
+                    skeletonsteps.MACHINE[other](cfg, scope)
+            mode = FIRST
+        elif sk.doc(st.document, scope).is_file():
             now = skeletonsteps.problems(cfg, scope, rows, known, only=[step])
             feedback = "The machine check now:\n- " + ("\n- ".join(now) or "passes")
-        ran = _run(cfg, scope, cards, feedback, step)
+        ran = _run(cfg, scope, cards, feedback, step, mode=mode)
         if ran:
             return ran
         if st.check in skeletonsteps.AFTER:
@@ -403,19 +427,24 @@ def run_step(cfg: Config, scope: str, cards: Sequence[str], step: str) -> list[s
     return found
 
 
-def to_history(cfg: Config, scope: str) -> Path | None:
-    """Move the scope's documents to ``<state_dir>/skeleton-history/<scope>/<UTC time>/``.
+def to_history(
+    cfg: Config, scope: str, kinds: Sequence[str] = (), why: str = "--fresh"
+) -> Path | None:
+    """Move the scope's documents (or those of ``kinds``) to the skeleton history.
 
-    Nothing is deleted: the documents keep their names in a new folder, and an ops-ledger row
-    says where they went. Return that folder, or None when no document exists.
+    The folder is ``<state_dir>/skeleton-history/<scope>/<UTC time>/``. Nothing is deleted:
+    the documents keep their names in a new folder, and an ops-ledger row says where they went
+    and ``why``. Return that folder, or None when no document exists.
     """
     sk = cfg.skeleton
-    found = [p for p in (sk.doc(k, scope) for k in sk.documents) if p.is_file()]
+    found = [p for p in (sk.doc(k, scope) for k in kinds or sk.documents) if p.is_file()]
     if not found:
         return None
-    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    dest = cfg.state_dir / "skeleton-history" / scope / stamp
-    dest.mkdir(parents=True)  # an existing folder is never written into
+    when = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    dest = cfg.state_dir / "skeleton-history" / scope / when
+    while dest.exists():  # an existing folder is never written into
+        dest = dest.with_name(dest.name + "+")
+    dest.mkdir(parents=True)
     for p in found:
         shutil.move(p, dest / p.name)
     names = [p.name for p in found]
@@ -423,7 +452,7 @@ def to_history(cfg: Config, scope: str) -> Path | None:
         cfg,
         task(scope),
         "skeleton_moved_to_history",
-        f"--fresh: {', '.join(names)} moved to {dest}",
+        f"{why}: {', '.join(names)} moved to {dest}",
         to=str(dest),
         files=names,
     )
@@ -434,7 +463,8 @@ def draft(cfg: Config, move: moves.Move) -> str:
     """Handle a ``skeleton`` move: draft or revise, check, then the reviewer or the owner.
 
     A move with ``fresh`` first moves the scope's documents to the history (``to_history``),
-    so the run is a first draft.
+    so the run is a first draft; so does a skeleton document that records the fingerprint of
+    other prompt files than the current ones (only the documents this run writes are moved).
     """
     sk = cfg.skeleton
     scope = str(move["payload"]["scope"])
@@ -442,8 +472,12 @@ def draft(cfg: Config, move: moves.Move) -> str:
     who = move["task"]
     feedback = move["text"] if move["payload"].get("comments") else "none"
     try:
+        own = [KIND] if sk.steps else list(sk.documents)
+        files = skeletonsteps.prompt_files(cfg, KIND, PROMPT)
         if move["payload"].get("fresh"):
             to_history(cfg, scope)
+        elif skeletonsteps.stale(sk.doc(KIND, scope), skeletonsteps.fingerprint(cfg, files)):
+            to_history(cfg, scope, own, why="the skeleton prompt changed")
         if sk.doc(KIND, scope).is_file():  # a revision starts from the current check output
             now = check(cfg, scope, cards)[2]
             feedback += "\nThe machine check now:\n- " + ("\n- ".join(now) or "passes")

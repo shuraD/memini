@@ -4,11 +4,17 @@ A step is ``[skeleton.step.<name>]`` (its name is its command): the one document
 prompt (none: a machine step, ``MACHINE``), and the machine check of its document (``CHECKS``).
 ``[skeleton] steps`` orders the steps the stage runs; with none configured one run writes every
 document, following the ``single_run_rules`` prompts.
+
+Every document a model run writes records the fingerprint of the prompt files it was written
+from in a first-line comment (``stamp``). A document whose recorded fingerprint differs from the
+current one was written from an older prompt: its step drafts it again from nothing.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
+import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -16,6 +22,8 @@ from tools.orchestrator import engine, reviewdocs, schemausage, skeleton
 from tools.orchestrator.config import Config
 
 LATER_STEPS = "rules_later_steps"  # what the skeleton run is told when later steps write the rest
+SKELETON = "skeleton"  # the skeleton draft's own step name (and its document kind)
+_STAMP = re.compile(r"\A<!-- prompt-fingerprint: ([^>]*?) -->\n?")
 
 # a document's check: (config, scope, the document, the skeleton rows, the known card ids)
 Check = Callable[[Config, str, Path, Sequence[skeleton.Row], set[str]], list[str]]
@@ -91,3 +99,43 @@ def problems(
         doc = sk.doc(step.document, scope)
         found += [f"{doc.name}: {p}" for p in CHECKS[step.check](cfg, scope, doc, rows, known)]
     return found
+
+
+def prompt_files(cfg: Config, step: str, skeleton_prompt: str) -> list[str]:
+    """Return the prompt files a run of ``step`` is written from.
+
+    The skeleton draft's own prompt is ``skeleton_prompt``.
+    """
+    sk = cfg.skeleton
+    if step == SKELETON:
+        return [skeleton_prompt, *([LATER_STEPS] if sk.steps else sk.single_run_rules)]
+    st = sk.step[step]
+    return [n for n in (st.prompt, st.rules) if n]
+
+
+def fingerprint(cfg: Config, names: Sequence[str]) -> str:
+    """Return the fingerprint of prompt files: the first name and a hash of their texts."""
+    digest = hashlib.sha256()
+    for name in names:
+        digest.update((cfg.prompts_dir / f"{name}.txt").read_bytes())
+    return f"{names[0]} sha256:{digest.hexdigest()[:16]}"
+
+
+def recorded(doc: Path) -> str | None:
+    """Return the fingerprint a document records (None: none recorded, or no document)."""
+    if not doc.is_file():
+        return None
+    found = _STAMP.match(doc.read_text(encoding="utf-8"))
+    return found[1] if found else None
+
+
+def stamp(doc: Path, value: str) -> None:
+    """Record ``value`` as the document's fingerprint (its first line; an older one is replaced)."""
+    text = _STAMP.sub("", doc.read_text(encoding="utf-8"), count=1)
+    doc.write_text(f"<!-- prompt-fingerprint: {value} -->\n{text}", encoding="utf-8")
+
+
+def stale(doc: Path, value: str) -> bool:
+    """Return True when the document records a fingerprint other than ``value``."""
+    old = recorded(doc)
+    return old is not None and old != value
