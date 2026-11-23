@@ -108,6 +108,9 @@ class Skeleton:
     documents: Mapping[str, str] = dataclasses.field(default_factory=dict)  # kind -> pattern
     inventories: Path = Path()
     old_code: Path | None = None
+    old_code_skip: tuple[
+        str, ...
+    ] = ()  # glob patterns of the old code's folders and files not read
     deny_read: tuple[Path, ...] = ()
     kpi_file: Path | None = None
     kpi_heading: str = ""
@@ -134,6 +137,14 @@ class Store:
 
 
 @dataclass(frozen=True)
+class Interface:
+    """How the code registers one kind of interface (``[inventory.interfaces.<kind>]``)."""
+
+    calls: tuple[str, ...] = ()  # a registering call: <x>.<call>("name") or <call>(name="name")
+    decorators: tuple[str, ...] = ()  # a decorator registering the function it decorates
+
+
+@dataclass(frozen=True)
 class Inventory:
     """The capability inventory's settings (``[inventory]``)."""
 
@@ -142,8 +153,8 @@ class Inventory:
     stores: tuple[Store, ...] = ()
     notes_file: Path | None = None
     local_hosts: tuple[str, ...] = ()
-    command_calls: tuple[str, ...] = ()  # a call registering a sub-command: <x>.<name>("cmd")
-    command_decorators: tuple[str, ...] = ()  # a decorator registering a command function
+    interfaces: Mapping[str, Interface] = dataclasses.field(default_factory=dict)  # by kind
+    name_keywords: tuple[str, ...] = ()  # the keyword argument that names an interface
 
 
 @dataclass(frozen=True)
@@ -460,6 +471,7 @@ def _skeleton(
         documents={str(k): str(v) for k, v in raw.get("documents", {}).items()},
         inventories=path("inventories") or version_file.parent,
         old_code=path("old_code"),
+        old_code_skip=_strs(raw, "old_code_skip"),
         deny_read=tuple(_path(repo, p) for p in _strs(raw, "deny_read")),
         kpi_file=path("kpi_file"),
         kpi_heading=str(raw.get("kpi_heading", "")),
@@ -502,8 +514,11 @@ def _inventory(repo: Path, raw: Mapping[str, Any]) -> Inventory:
         stores=tuple(stores),
         notes_file=_path(repo, str(notes)) if notes else None,
         local_hosts=_strs(raw, "local_hosts"),
-        command_calls=_strs(raw, "command_calls"),
-        command_decorators=_strs(raw, "command_decorators"),
+        interfaces={
+            str(kind): Interface(calls=_strs(i, "calls"), decorators=_strs(i, "decorators"))
+            for kind, i in raw.get("interfaces", {}).items()
+        },
+        name_keywords=_strs(raw, "name_keywords"),
     )
 
 

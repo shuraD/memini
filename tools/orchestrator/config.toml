@@ -228,6 +228,8 @@ dir = ""                      # where the documents are written; empty = next to
 documents = { skeleton = "SKELETON-{scope}.md", schema = "SCHEMA-USAGE-{scope}.md", libraries = "LIBRARY-USAGE-{scope}.md", reuse = "REUSE-REVIEW-{scope}.md" }
 inventories = ""              # the old code's evidence tables; empty = the Version file's folder
 old_code = "../hrag/memini"   # the old code, read only; empty = none
+# what of the old code is not read for its interfaces: glob patterns of a folder or file name
+old_code_skip = ["tests", "test_*.py", ".venv", "venv", "site-packages", "build", "dist", "__pycache__", ".*"]
 deny_read = ["../memini-internal-mvp/capabilities/reference-hand-run"]  # never read by the run
 # the size KPI the author works against: the section of kpi_file whose heading starts with kpi_heading
 kpi_file = "../memini-internal-mvp/procedures/FLOW-HYBRID.md"
@@ -244,11 +246,22 @@ sources = ["uv.lock", "pyproject.toml"] # they declare the environment: a newer 
 # syntax features per store version that introspection cannot list (kept by hand)
 notes_file = "config/store-notes.md"
 local_hosts = ["localhost", "127.0.0.1", "::1"]  # a store is asked only on this machine (rule 7)
-# how a sub-command is registered in the code: <x>.add_parser("name"), @<x>.command("name")
-command_calls = ["add_parser"]
-command_decorators = ["command", "group"]
+# the keyword argument that names an interface: <x>.tool(name="name"), Tool(name="name")
+name_keywords = ["name"]
 
 # A store is asked only when its uri_env is set; one it cannot reach is recorded, never fatal.
+# How each kind of interface is registered in the code: a call <x>.<call>("name"), <call>(name=
+# "name") or <x>.<call>(name="name")(function), or a function decorated by @<x>.<decorator>(...)
+# (the literal or keyword name, else the function's name). Every kind is an entry point.
+[inventory.interfaces.command]          # CLI: <x>.add_parser("name"), @<x>.command("name")
+calls = ["add_parser"]
+decorators = ["command", "group"]
+[inventory.interfaces.tool]             # MCP: mcp.tool(name=...)(f), @mcp.tool(), Tool(name=...)
+calls = ["tool", "add_tool", "Tool"]
+decorators = ["tool"]
+[inventory.interfaces.resource]         # MCP: @mcp.resource("uri")
+decorators = ["resource"]
+
 [inventory.stores.neo4j]
 uri_env = "NEO4J_URI"
 user_env = "NEO4J_USER"

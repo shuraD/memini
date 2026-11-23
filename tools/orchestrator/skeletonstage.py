@@ -127,10 +127,12 @@ def method_problems(cfg: Config, doc: Path, rows: Sequence[skeleton.Row]) -> lis
 def old_command_problems(cfg: Config, doc: Path, rows: Sequence[skeleton.Row]) -> list[str]:
     """Return the old code's commands that have no top caller of their own in the document.
 
-    The commands are the entry points of ``[skeleton] old_code``, found as the repository's are
-    (``inventory.entry_points``). A command is served by a top caller whose function has its name
-    (dashes as underscores) or ends in ``_<name>``, or by a row of the old command table that
-    names a top caller row and gives the reason. Nothing is checked when old_code is no folder.
+    The commands are the entry points of ``[skeleton] old_code`` (``inventory.entry_points``):
+    its packaging scripts and every interface of every kind (CLI sub-commands, MCP tools ...) in
+    its whole tree, minus ``old_code_skip``. A command is served by a top caller whose function
+    has its name (dashes as underscores) or ends in ``_<name>``, or by a row of the old command
+    table that names a top caller row and gives the reason. Nothing is checked when old_code is
+    no folder.
     """
     old = cfg.skeleton.old_code
     if old is None or not old.is_dir():
@@ -142,7 +144,7 @@ def old_command_problems(cfg: Config, doc: Path, rows: Sequence[skeleton.Row]) -
         if command.split():  # "group add" or "add": the command is its last word
             table.setdefault(command.split()[-1], (row_id, why.strip(" -")))
     found: list[str] = []
-    for name, at in inventory.entry_points(cfg, old).items():
+    for name, at in inventory.entry_points(cfg, old, cfg.skeleton.old_code_skip).items():
         own = name.replace("-", "_")
         if any(f == own or f.endswith(f"_{own}") for f in tops.values()):
             continue

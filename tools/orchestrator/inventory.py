@@ -19,19 +19,21 @@ from __future__ import annotations
 import ast
 import importlib
 import json
+import os
 import re
 import sys
 import sysconfig
 import tomllib
 import warnings
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
+from fnmatch import fnmatch
 from importlib import metadata
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from tools.orchestrator.config import Config, Store
+from tools.orchestrator.config import Config, Interface, Store
 
 STDLIB = "stdlib"
 _DOC = 160  # characters kept of a docstring's first line
@@ -342,9 +344,9 @@ def load(cfg: Config) -> dict[str, Any] | None:
 
 
 # ------------------------------------------------------------------ resolving names
-def _sources(cfg: Config, base: Path | None = None) -> Iterator[tuple[Path, str]]:
-    """Yield each Python file of the source roots of the repository (or ``base``) with its name."""
-    for root in ((base or cfg.repo) / d for d in cfg.inventory.src_dirs):
+def _sources(cfg: Config) -> Iterator[tuple[Path, str]]:
+    """Yield each Python file of the repository's source roots with its import name."""
+    for root in (cfg.repo / d for d in cfg.inventory.src_dirs):
         for f in sorted(root.rglob("*.py")) if root.is_dir() else []:
             name = _module_name(f.relative_to(root).parts)
             if name:
@@ -486,15 +488,21 @@ def used(cfg: Config) -> dict[str, str]:
     return out
 
 
-def entry_points(cfg: Config, base: Path | None = None) -> dict[str, str]:
+def entry_points(cfg: Config, base: Path | None = None, skip: Sequence[str] = ()) -> dict[str, str]:
     """Return the application's entry points: name -> its target or ``file:line``.
 
-    They are the packaging entry points of ``pyproject.toml`` and every sub-command the sources
-    register (a call of ``[inventory] command_calls`` with a literal name, or a function
-    decorated by ``command_decorators``: the literal name, else the function's name). ``base``
-    reads another code tree with the same layout (the old code) instead of the repository.
+    They are the packaging entry points of ``pyproject.toml`` and every interface of every kind
+    (``interfaces``). ``base`` reads another code tree (the old code) instead of the repository.
     """
-    base = base or cfg.repo
+    out = _scripts(base or cfg.repo)
+    for found in interfaces(cfg, base, skip).values():
+        for name, at in found.items():
+            out.setdefault(name, at)
+    return out
+
+
+def _scripts(base: Path) -> dict[str, str]:
+    """Return the packaging entry points of ``base``'s ``pyproject.toml``: name -> target."""
     out: dict[str, str] = {}
     py = base / "pyproject.toml"
     project = (
@@ -506,32 +514,69 @@ def entry_points(cfg: Config, base: Path | None = None) -> dict[str, str]:
         *project.get("entry-points", {}).values(),
     ):
         out.update({str(k): str(v).split("[")[0].strip() for k, v in group.items()})
-    for f, _ in _sources(cfg, base):
-        tree = _parse(f)
-        for node in ast.walk(tree) if tree else ():
-            name = _command(node, cfg.inventory.command_calls, cfg.inventory.command_decorators)
-            if name:
-                out.setdefault(name, f"{f.relative_to(base)}:{getattr(node, 'lineno', 0)}")
     return out
 
 
-def _literal(args: list[ast.expr]) -> str | None:
-    """Return the first argument when it is a string literal, else None."""
-    first = args[0] if args else None
-    ok = isinstance(first, ast.Constant) and isinstance(first.value, str)
-    return str(first.value) if ok and isinstance(first, ast.Constant) else None
+def interfaces(
+    cfg: Config, base: Path | None = None, skip: Sequence[str] = ()
+) -> dict[str, dict[str, str]]:
+    """Return kind -> name -> ``file:line`` of every interface the code registers.
+
+    The kinds and their registrations are ``[inventory.interfaces]``; the name is a literal first
+    argument or a ``name_keywords`` argument, else (a decorator) the function's name. The
+    repository is read in its source roots; ``base`` (the old code) whole, minus the folders and
+    files whose name matches a ``skip`` pattern.
+    """
+    root = base or cfg.repo
+    files = [f for f, _ in _sources(cfg)] if base is None else code_files(base, skip)
+    out: dict[str, dict[str, str]] = {kind: {} for kind in cfg.inventory.interfaces}
+    for f in files:
+        tree = _parse(f)
+        for node in ast.walk(tree) if tree else ():
+            for kind, how in cfg.inventory.interfaces.items():
+                name = _command(node, how, cfg.inventory.name_keywords)
+                if name:
+                    out[kind].setdefault(
+                        name, f"{f.relative_to(root)}:{getattr(node, 'lineno', 0)}"
+                    )
+    return out
 
 
-def _command(node: ast.AST, calls: tuple[str, ...], decorators: tuple[str, ...]) -> str | None:
-    """Return the sub-command a node registers, or None."""
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-        return _literal(node.args) if node.func.attr in calls else None
+def code_files(base: Path, skip: Sequence[str]) -> list[Path]:
+    """Return every Python file under ``base`` whose folders and name match no ``skip`` pattern."""
+    out: list[Path] = []
+    for folder, dirs, files in os.walk(base):
+        dirs[:] = sorted(d for d in dirs if not any(fnmatch(d, s) for s in skip))
+        out += [
+            Path(folder) / f
+            for f in sorted(files)
+            if f.endswith(".py") and not any(fnmatch(f, s) for s in skip)
+        ]
+    return out
+
+
+def _named(call: ast.Call, keywords: Sequence[str]) -> str | None:
+    """Return the name a call gives: its first argument or a ``keywords`` one, as a literal."""
+    given = [call.args[0]] if call.args else []
+    given += [k.value for k in call.keywords if k.arg in keywords]
+    return next(
+        (str(a.value) for a in given if isinstance(a, ast.Constant) and isinstance(a.value, str)),
+        None,
+    )
+
+
+def _command(node: ast.AST, how: Interface, keywords: Sequence[str]) -> str | None:
+    """Return the name of the interface a node registers the way ``how`` says, or None."""
+
+    def called(expr: ast.expr) -> str:
+        return expr.attr if isinstance(expr, ast.Attribute) else getattr(expr, "id", "")
+
+    if isinstance(node, ast.Call):
+        return _named(node, keywords) if called(node.func) in how.calls else None
     if not isinstance(node, _Def):
         return None
     for dec in node.decorator_list:
-        target = dec.func if isinstance(dec, ast.Call) else dec
-        attr = target.attr if isinstance(target, ast.Attribute) else getattr(target, "id", "")
-        if attr in decorators:
-            given = _literal(dec.args) if isinstance(dec, ast.Call) else None
+        if called(dec.func if isinstance(dec, ast.Call) else dec) in how.decorators:
+            given = _named(dec, keywords) if isinstance(dec, ast.Call) else None
             return given or node.name.replace("_", "-")
     return None
