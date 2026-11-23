@@ -136,6 +136,7 @@ class Store:
     user_env: str = ""
     password_env: str = ""
     options: Mapping[str, Any] = dataclasses.field(default_factory=dict)  # keywords of connect
+    census: tuple[str, ...] = ()  # read-only queries returning rows of kind, name, property
 
 
 @dataclass(frozen=True)
@@ -157,6 +158,21 @@ class Inventory:
     local_hosts: tuple[str, ...] = ()
     interfaces: Mapping[str, Interface] = dataclasses.field(default_factory=dict)  # by kind
     name_keywords: tuple[str, ...] = ()  # the keyword argument that names an interface
+
+
+@dataclass(frozen=True)
+class Census:
+    """Where the schema census finds the stored items (``[schema_census]``)."""
+
+    document: str = "schema"  # the [skeleton] documents kind the census writes into
+    files: tuple[Path, ...] = ()  # the schema files (YAML)
+    nodes_key: str = ""  # the schema file's key of the node labels
+    relationships_key: str = ""  # its key of the relationship types
+    properties_key: str = ""  # a label's or type's key of its property list
+    values_key: str = ""  # a label's or type's key of its allowed values per property
+    store: str = ""  # the [inventory.stores] entry whose census queries are asked
+    writer_clauses: tuple[str, ...] = ()  # an old query clause after which a name is written
+    reader_clauses: tuple[str, ...] = ()  # an old query clause after which a name is read
 
 
 @dataclass(frozen=True)
@@ -244,6 +260,7 @@ class Config:
     version_file: Path = Path()
     skeleton: Skeleton = Skeleton()
     inventory: Inventory = Inventory()
+    census: Census = Census()
     # the plan stage refuses a module plan whose dependency chain needs more waves than this
     plan_max_waves: int = 4
 
@@ -508,6 +525,7 @@ def _inventory(repo: Path, raw: Mapping[str, Any]) -> Inventory:
                 user_env=str(st.get("user_env", "")),
                 password_env=str(st.get("password_env", "")),
                 options=dict(st.get("options", {})),
+                census=_strs(st, "census"),
             )
         )
     notes = raw.get("notes_file")
@@ -523,6 +541,22 @@ def _inventory(repo: Path, raw: Mapping[str, Any]) -> Inventory:
         },
         name_keywords=_strs(raw, "name_keywords"),
     )
+
+
+def _census(repo: Path, raw: Mapping[str, Any], documents: Mapping[str, str]) -> Census:
+    """Return the ``[schema_census]`` settings."""
+    out = Census(
+        document=str(raw.get("document", "schema")),
+        files=tuple(_path(repo, f) for f in _strs(raw, "files")),
+        **{k: str(raw.get(k, "")) for k in ("nodes_key", "relationships_key")},
+        **{k: str(raw.get(k, "")) for k in ("properties_key", "values_key", "store")},
+        writer_clauses=_strs(raw, "writer_clauses"),
+        reader_clauses=_strs(raw, "reader_clauses"),
+    )
+    if out.document not in documents:
+        msg = f"[schema_census] document {out.document!r} is not a [skeleton] documents kind"
+        raise ConfigError(msg)
+    return out
 
 
 def load_config(
@@ -665,6 +699,9 @@ def load_config(
         version_file=version_file,
         skeleton=_skeleton(repo, raw.get("skeleton", {}), version_file, roles),
         inventory=_inventory(repo, raw.get("inventory", {})),
+        census=_census(
+            repo, raw.get("schema_census", {}), raw.get("skeleton", {}).get("documents", {})
+        ),
         identity_name=ident_name,
         identity_email=ident_email,
         flags_file=str(flags.get("file", "")),

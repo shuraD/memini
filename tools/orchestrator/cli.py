@@ -33,6 +33,7 @@ from tools.orchestrator import (
     planstage,
     reconcile,
     schedule,
+    schemausage,
     skeleton,
     skeletonstage,
     spec,
@@ -436,6 +437,18 @@ def _cmd_skeleton_check(cfg: config.Config, args: argparse.Namespace) -> int:
         differs = skeleton.compare(rows, skeletonstage.source(cfg.repo, "HEAD"))
         print("\n".join([f"code at HEAD of {cfg.repo} ({len(differs)}):", *differs]))
     return 0 if report.ok and not differs else 1
+
+
+def _cmd_schema_census(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Take a scope's schema census: every stored item, kept and written into its document."""
+    items, notes = schemausage.take(cfg, args.scope, os.environ)
+    counts = ", ".join(
+        f"{s} {sum(s in i.sources for i in items.values())}" for s in schemausage.SOURCES
+    )
+    print(f"schema census {args.scope}: {len(items)} items ({counts})")
+    print("\n".join(notes))
+    print(f"written: {cfg.skeleton.doc(cfg.census.document, args.scope)}")
+    return 0
 
 
 def _cmd_inventory(cfg: config.Config, args: argparse.Namespace) -> int:
@@ -1080,6 +1093,8 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         action="store_true",
         help="move the scope's documents to the history first, then draft from nothing",
     )
+    sc = add("schema-census", "list every stored item of a scope into its schema document")
+    sc.add_argument("scope")
     sv = add("skeleton-review", "send review comments on a scope's skeleton to the author role")
     sv.add_argument("scope")
     sv.add_argument("--text", required=True, help="the comments")
@@ -1142,6 +1157,7 @@ _COMMANDS = {
     "inventory": _cmd_inventory,
     "inventory-check": _cmd_inventory_check,
     "skeleton-draft": _cmd_skeleton_draft,
+    "schema-census": _cmd_schema_census,
     "skeleton-review": _cmd_skeleton_draft,
     "skeleton-approve": _cmd_skeleton_approve,
     "skeleton-stub": _cmd_skeleton_approve,
