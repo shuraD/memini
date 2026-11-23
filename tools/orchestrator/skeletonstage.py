@@ -462,12 +462,30 @@ def to_history(
     return dest
 
 
+def later_steps(cfg: Config, scope: str, cards: Sequence[str]) -> list[str]:
+    """Run the configured steps after the skeleton in order; return every problem left.
+
+    A machine step runs once (its document may still lack the cells a later review fills); a
+    step with a prompt whose document fails its check gets one automatic revision. Then the
+    whole stage check runs.
+    """
+    left: list[str] = []
+    for name in cfg.skeleton.steps:
+        found = run_step(cfg, scope, cards, name)
+        if found and cfg.skeleton.step[name].prompt:
+            found = run_step(cfg, scope, cards, name)
+            left += found
+    return list(dict.fromkeys([*check(cfg, scope, cards)[2], *left]))
+
+
 def draft(cfg: Config, move: moves.Move) -> str:
     """Handle a ``skeleton`` move: draft or revise, check, then the reviewer or the owner.
 
-    A move with ``fresh`` first moves the scope's documents to the history (``to_history``),
-    so the run is a first draft; so does a skeleton document that records the fingerprint of
-    other prompt files than the current ones (only the documents this run writes are moved).
+    With ``[skeleton] steps`` the draft writes the skeleton alone; once it passes its own check
+    the steps run in their order (``later_steps``) and the whole check decides. A move with
+    ``fresh`` first moves the scope's documents to the history (``to_history``), so the run is
+    a first draft; so does a skeleton document that records the fingerprint of other prompt
+    files than the current ones (only the documents this run writes are moved).
     """
     sk = cfg.skeleton
     scope = str(move["payload"]["scope"])
@@ -481,12 +499,13 @@ def draft(cfg: Config, move: moves.Move) -> str:
             to_history(cfg, scope)
         elif skeletonsteps.stale(sk.doc(KIND, scope), skeletonsteps.fingerprint(cfg, files)):
             to_history(cfg, scope, own, why="the skeleton prompt changed")
+        alone = not sk.steps  # the single run is checked with every document it writes
         if sk.doc(KIND, scope).is_file():  # a revision starts from the current check output
-            now = check(cfg, scope, cards)[2]
+            now = check(cfg, scope, cards, documents=alone)[2]
             feedback += "\nThe machine check now:\n- " + ("\n- ".join(now) or "passes")
         for attempt in (1, 2):  # one automatic revision, like the spec stage's one retry
             ran = _run(cfg, scope, cards, feedback)
-            rows, report, problems = check(cfg, scope, cards)
+            rows, report, problems = check(cfg, scope, cards, documents=alone)
             problems = [*ran, *problems]
             state.ops_log(
                 cfg,
@@ -504,6 +523,8 @@ def draft(cfg: Config, move: moves.Move) -> str:
             if not problems:
                 break
             feedback = "Fix only these problems:\n- " + "\n- ".join(problems)
+        if not problems and sk.steps:
+            problems = later_steps(cfg, scope, cards)
     except Exception as exc:  # an open move would repeat the agent run every cycle
         problems = [f"the run failed ({type(exc).__name__}: {exc})"]
     if problems:

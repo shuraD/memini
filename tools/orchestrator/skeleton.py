@@ -116,13 +116,18 @@ def read(path: Path) -> tuple[list[Row], list[str]]:
     rows: list[Row] = []
     problems: list[str] = []
     header: tuple[str, ...] | None = None
-    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    lines = path.read_text(encoding="utf-8").splitlines()
+    filled = [i for i, x in enumerate(lines) if x.strip()]
+    after = dict(zip(filled, [lines[i] for i in filled[1:]], strict=False))  # next line with text
+    for n, line in enumerate(lines, 1):
         if not line.strip():
             continue  # a blank line does not end a table: rows after it are never dropped
         cells = _cells(line) if line.lstrip().startswith("|") else []
         folded = [c.casefold() for c in cells]
         heads = [h for h in (HEADER, HEADER_IDS, HEADER_RW) if folded == [x.casefold() for x in h]]
-        if heads or not cells:
+        nxt = after.get(n - 1, "")
+        other = bool(cells) and nxt.lstrip().startswith("|") and _rule(_cells(nxt))
+        if heads or not cells or (other and not _rule(cells)):  # another table's header ends it
             header = heads[0] if heads else None
         elif header and not all(set(c) <= set("-: ") for c in cells):
             if len(cells) != len(header):

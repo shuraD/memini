@@ -648,6 +648,12 @@ def flow_steps(cfg: config.Config) -> list[tuple[str, list[tuple[str, bool]]]]:
                 agent,
                 command("inventory"),
                 command("inventory-check"),
+                command("layout-check"),
+                *(command(n) for n in sk.step),
+                *(prompt(st.prompt) for st in sk.step.values() if st.prompt),
+                *(prompt(st.rules) for st in sk.step.values() if st.rules),
+                command("schema-check"),
+                command("docs-check"),
             ],
         ),
         (
