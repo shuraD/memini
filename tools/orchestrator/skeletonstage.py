@@ -38,6 +38,7 @@ from tools.orchestrator import (
     inventory,
     moves,
     planner,
+    schemausage,
     skeleton,
     state,
     vprnd,
@@ -68,6 +69,20 @@ def _versions(cfg: Config, scope: str, cards: Sequence[str]) -> dict[str, str]:
     if not cards:
         return found
     return {**{c: v for c, v in found.items() if v != scope}, **dict.fromkeys(cards, scope)}
+
+
+def known_ids(cfg: Config, scope: str, cards: Sequence[str]) -> set[str]:
+    """Return the ids a document may cite as its card: the scope's cards and every ticket id."""
+    ids = {c for c, v in _versions(cfg, scope, cards).items() if v == scope}
+    queues = {
+        cfg.queue,
+        *(s.queue for s in cfg.stages),
+        *(q.queue for q in cfg.code_queues.values()),
+    }
+    for queue in queues:
+        lines = queue.read_text(encoding="utf-8").splitlines() if queue.is_file() else []
+        ids |= {x.split()[0] for x in lines if x.strip() and not x.lstrip().startswith("#")}
+    return ids
 
 
 def source(repo: Path, rev: str) -> Callable[[str], str | None]:
@@ -189,6 +204,7 @@ def check(
     problems += skeleton.unexplained(rows, differs, built=False)
     if sk.steps:  # the separate steps read the stored items from the rows
         problems += skeleton.rw_problems(rows)
+        problems += schemausage.problems(cfg, scope, rows, known_ids(cfg, scope, cards))
     return rows, report, problems
 
 

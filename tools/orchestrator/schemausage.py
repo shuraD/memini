@@ -11,15 +11,18 @@ document, one row per item:
     | Item | Source | What it is for | Card | Old reader / writer | New reader | New writer
     | Reader kind | Verdict |
 
-The machine fills Item, Source, Old reader / writer, and New reader / New writer from the
-skeleton's Reads and Writes (``<row id> <function>``). The other cells are the review's; a
-re-run keeps them, and keeps every row of the table the census does not list.
+The machine fills Item, Source, Old reader / writer, New reader / New writer from the
+skeleton's Reads and Writes (``<row id> <function>``), the Verdict (``verdict``) and the summary.
+What it is for, Card and Reader kind are the review's; a re-run keeps them, and keeps every row
+of the table the census does not list. ``problems`` is ``schema-check``: the document against the
+census, the skeleton and the cards.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import json
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -45,6 +48,12 @@ START = "<!-- schema-census: written by the machine; the review fills only its o
 END = "<!-- /schema-census -->"
 SOURCES = ("schema", "live", "old", "new")
 REVIEW_CELLS = ("What it is for", "Card", "Reader kind")
+SUMMARY = ("Verdict", "Count")
+KINDS = ("decides", "answers", "reports")  # a reader of kind decides or answers keeps the item
+KEEP, ADD, WAITING = "KEEP", "ADD", "WAITING"
+REMOVE, LOST = "PROPOSE REMOVE", "PROPOSE REMOVE + LOST READER"
+CLOSEST = 3  # an ADD names this many existing items it was compared with
+_CLOSEST = re.compile(r"\bClosest:\s*([^;|]*)")
 _SHOWN = 3  # old uses shown per role in a cell; the census file keeps them all
 
 
@@ -197,8 +206,40 @@ def _cell(text: str) -> str:
     return " ".join(text.replace("|", "\\|").split())
 
 
+def verdict(cfg: Config, item: Item | None, row: Mapping[str, str], readers: Sequence[str]) -> str:
+    """Return the machine's verdict of one item row.
+
+    A Card cell naming an open decision is WAITING <decision>; an item no source knows is ADD;
+    a new reader of kind decides or answers KEEPs it; an old reader with no new reader is
+    PROPOSE REMOVE + LOST READER; readers that only report, or none, PROPOSE REMOVE.
+    """
+    open_decision = (
+        re.search(cfg.census.decision, row.get("Card", "")) if cfg.census.decision else None
+    )
+    if open_decision:
+        return f"{WAITING} {open_decision[0]}"
+    if item is None or item.sources == ["new"]:
+        return ADD
+    kinds = set(re.findall(r"\w+", row.get("Reader kind", "")))
+    if readers and kinds & set(KINDS[:2]):
+        return KEEP
+    return LOST if item.old_readers and not readers else REMOVE
+
+
+def counts(table_rows: Iterable[Mapping[str, str]]) -> dict[str, int]:
+    """Return the number of rows per verdict (WAITING without its decision id)."""
+    found: dict[str, int] = {}
+    for r in table_rows:
+        key = WAITING if r["Verdict"].startswith(WAITING) else r["Verdict"]
+        found[key] = found.get(key, 0) + 1
+    return found
+
+
 def table(
-    items: Mapping[str, Item], rows: Sequence[skeleton.Row], kept: Mapping[str, Mapping[str, str]]
+    cfg: Config,
+    items: Mapping[str, Item],
+    rows: Sequence[skeleton.Row],
+    kept: Mapping[str, Mapping[str, str]],
 ) -> list[dict[str, str]]:
     """Return the section's rows: the census items, then every other row the document holds.
 
@@ -215,15 +256,19 @@ def table(
         row["Old reader / writer"] = _old(item) if item else "-"
         row["New reader"] = ", ".join(readers) or "-"
         row["New writer"] = ", ".join(writers) or "-"
+        row["Verdict"] = verdict(cfg, item, row, readers)
         out.append(row)
     return out
 
 
-def section(table_rows: Iterable[Mapping[str, str]], notes: Sequence[str]) -> str:
+def section(table_rows: Sequence[Mapping[str, str]], notes: Sequence[str]) -> str:
     """Return the machine section of the schema document as text."""
     lines = [START, "", "| " + " | ".join(HEADER) + " |", "|" + "---|" * len(HEADER)]
     lines += ["| " + " | ".join(_cell(r[h]) for h in HEADER) + " |" for r in table_rows]
-    lines += ["", "Census notes:", *(f"- {n}" for n in notes), "", END]
+    lines += ["", "Census notes:", *(f"- {n}" for n in notes)]
+    lines += ["", "Summary (the machine counts the verdicts):", "", "| Verdict | Count |"]
+    lines += ["|---|---|", *(f"| {v} | {n} |" for v, n in sorted(counts(table_rows).items()))]
+    lines += ["", END]
     return "\n".join(lines)
 
 
@@ -239,7 +284,7 @@ def write(cfg: Config, scope: str, rows: Sequence[skeleton.Row]) -> Path:
     items, notes = kept
     doc = cfg.skeleton.doc(cfg.census.document, scope)
     text = doc.read_text(encoding="utf-8") if doc.is_file() else f"# Schema usage: {scope}\n\n"
-    new = section(table(items, rows, doc_rows(doc)), notes)
+    new = section(table(cfg, items, rows, doc_rows(doc)), notes)
     head, start, rest = text.partition(START)
     tail = rest.partition(END)[2] if start else "\n"
     doc.parent.mkdir(parents=True, exist_ok=True)
@@ -258,3 +303,109 @@ def take(cfg: Config, scope: str, env: Mapping[str, str]) -> tuple[dict[str, Ite
     save(cfg, scope, items, notes)
     write(cfg, scope, rows)
     return items, notes
+
+
+def _cited(cell: str) -> list[tuple[str, str]]:
+    """Return the ``<row id> <function>`` entries of a New reader or New writer cell."""
+    entries = [e.split() for e in cell.split(",") if e.strip() not in ("", "-")]
+    return [(e[0], " ".join(e[1:])) for e in entries]
+
+
+def _row_problems(
+    cfg: Config,
+    name: str,
+    row: Mapping[str, str],
+    *,
+    items: Mapping[str, Item],
+    rows: Sequence[skeleton.Row],
+    known: set[str],
+) -> list[str]:
+    """Return what is wrong with one item row of the document."""
+    where = f"item {name}"
+    found: list[str] = []
+    readers, writers = declared(rows, name)
+    by_id = {r.id: r for r in rows if r.id}
+    for column, role, want in (("New reader", "reads", readers), ("New writer", "writes", writers)):
+        cited = _cited(row[column])
+        for row_id, function in cited:
+            r = by_id.get(row_id)
+            if r is None or r.name != function:
+                found.append(f"{where}: {column} {row_id} {function} is not a skeleton row")
+            elif f"{row_id} {function}" not in want:
+                found.append(f"{where}: {column} {row_id} does not declare it in its {role}")
+        found += [
+            f"{where}: {column} misses {w}, which {role} it"
+            for w in want
+            if tuple(w.split(" ", 1)) not in cited
+        ]
+    if row["What it is for"].strip() in ("", "-"):
+        found.append(f"{where}: What it is for is empty")
+    ids = [c for c in re.split(r"[,\s]+", row["Card"]) if c and c != "-"]
+    if not ids:
+        found.append(f"{where}: no card (a card of the scope, a ticket or an open decision)")
+    decision = cfg.census.decision
+    found += [
+        f"{where}: Card {c} is no card of the scope, no ticket and no open decision"
+        for c in ids
+        if c not in known and not (decision and re.fullmatch(decision, c))
+    ]
+    found += [
+        f"{where}: Reader kind {k!r} is not one of {', '.join(KINDS)}"
+        for k in re.findall(r"[^,\s]+", row["Reader kind"])
+        if k not in (*KINDS, "-")
+    ]
+    item = items.get(name)
+    want_verdict = verdict(cfg, item, row, readers)
+    if row["Verdict"] != want_verdict:
+        found.append(
+            f"{where}: the verdict is {row['Verdict']!r}, the machine's is {want_verdict!r}"
+        )
+    if want_verdict == ADD:
+        if not readers:
+            found.append(f"{where}: ADD needs a new reader (a skeleton row that reads it)")
+        notes = [m[1] for cell in row.values() if (m := _CLOSEST.search(cell))]
+        named = [c.strip() for note in notes for c in note.split(",")]
+        existing = [c for c in named if c in items and items[c].sources != ["new"]]
+        if len(existing) < CLOSEST:
+            found.append(f"{where}: ADD needs a 'Closest:' note naming {CLOSEST} existing items")
+    return found
+
+
+def problems(cfg: Config, scope: str, rows: Sequence[skeleton.Row], known: set[str]) -> list[str]:
+    """Return where the scope's schema document breaks its rules (schema-check; none: it passes).
+
+    ``known`` is the card ids of the scope and the ticket ids. The item set must equal the
+    census list (no row dropped, merged, or doubled; a cell holds one item); every new reader
+    and writer cites a skeleton row that declares the item; What it is for is filled; Card cites
+    a known id; the verdict and the summary counts are the machine's.
+    """
+    kept = load(cfg, scope)
+    if kept is None:
+        return [f"no census of {scope}: run schema-census {scope}"]
+    items = kept[0]
+    doc = cfg.skeleton.doc(cfg.census.document, scope)
+    if not doc.is_file():
+        return [f"{doc.name} is not written"]
+    found: list[str] = []
+    listed = [c[0] for c in skeleton.table(doc, HEADER)]
+    for name in sorted({n for n in listed if listed.count(n) > 1}):
+        found.append(f"item {name} has {listed.count(name)} rows")
+    for name in listed:
+        if re.search(r"[,;]|\s", name.partition("=")[0]):
+            found.append(f"row {name!r}: one item per row")
+    found += [
+        f"item {n} of the census has no row (dropped or merged)" for n in items if n not in listed
+    ]
+    table_rows = doc_rows(doc)
+    for name, row in table_rows.items():
+        found += _row_problems(cfg, name, row, items=items, rows=rows, known=known)
+    summary = {c[0]: c[1] for c in skeleton.table(doc, SUMMARY) if len(c) > 1}
+    computed = counts(
+        {**r, "Verdict": verdict(cfg, items.get(n), r, declared(rows, n)[0])}
+        for n, r in table_rows.items()
+    )
+    for key in sorted({*computed, *summary}):
+        given, rows_give = summary.get(key, "0"), computed.get(key, 0)
+        if given != str(rows_give):
+            found.append(f"summary: {key} counts {given}, the rows give {rows_give}")
+    return found

@@ -451,6 +451,18 @@ def _cmd_schema_census(cfg: config.Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_schema_check(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Check a scope's schema document against its census, the skeleton and the cards."""
+    cards = [c for c in args.cards.split(",") if c] or skeletonstage.scope_cards(cfg, args.scope)
+    rows, _ = skeleton.read(cfg.skeleton.doc(skeletonstage.KIND, args.scope))
+    found = schemausage.problems(
+        cfg, args.scope, rows, skeletonstage.known_ids(cfg, args.scope, cards)
+    )
+    print(f"schema check {args.scope}: " + ("ok" if not found else f"{len(found)} problems"))
+    print("\n".join(found))
+    return 1 if found else 0
+
+
 def _cmd_inventory(cfg: config.Config, args: argparse.Namespace) -> int:
     """Write the capability inventory and its summary; print what was found."""
     del args
@@ -1095,6 +1107,9 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     )
     sc = add("schema-census", "list every stored item of a scope into its schema document")
     sc.add_argument("scope")
+    sh = add("schema-check", "check a scope's schema document: items, readers, cards, verdicts")
+    sh.add_argument("scope")
+    sh.add_argument("--cards", default="", help="a feature: its card ids, comma separated")
     sv = add("skeleton-review", "send review comments on a scope's skeleton to the author role")
     sv.add_argument("scope")
     sv.add_argument("--text", required=True, help="the comments")
@@ -1158,6 +1173,7 @@ _COMMANDS = {
     "inventory-check": _cmd_inventory_check,
     "skeleton-draft": _cmd_skeleton_draft,
     "schema-census": _cmd_schema_census,
+    "schema-check": _cmd_schema_check,
     "skeleton-review": _cmd_skeleton_draft,
     "skeleton-approve": _cmd_skeleton_approve,
     "skeleton-stub": _cmd_skeleton_approve,

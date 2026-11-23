@@ -255,6 +255,7 @@ store = "neo4j"                         # the [inventory.stores] entry asked for
 # after a reader clause read
 writer_clauses = ["CREATE", "MERGE", "SET", "DELETE", "REMOVE"]
 reader_clauses = ["MATCH", "WHERE", "RETURN", "WITH", "ORDER BY"]
+decision = "D-[0-9A-Za-z]+"             # an open decision's id in a Card cell: WAITING <id>
 
 # The capability inventory (`inventory`, `inventory-check`; owner 2026-11-22): what the project's
 # environment, the standard library and the data stores provide, written to

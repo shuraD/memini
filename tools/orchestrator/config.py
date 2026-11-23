@@ -173,6 +173,7 @@ class Census:
     store: str = ""  # the [inventory.stores] entry whose census queries are asked
     writer_clauses: tuple[str, ...] = ()  # an old query clause after which a name is written
     reader_clauses: tuple[str, ...] = ()  # an old query clause after which a name is read
+    decision: str = ""  # the pattern of an open decision's id in a Card cell (WAITING <id>)
 
 
 @dataclass(frozen=True)
@@ -552,6 +553,7 @@ def _census(repo: Path, raw: Mapping[str, Any], documents: Mapping[str, str]) ->
         **{k: str(raw.get(k, "")) for k in ("properties_key", "values_key", "store")},
         writer_clauses=_strs(raw, "writer_clauses"),
         reader_clauses=_strs(raw, "reader_clauses"),
+        decision=str(raw.get("decision", "")),
     )
     if out.document not in documents:
         msg = f"[schema_census] document {out.document!r} is not a [skeleton] documents kind"
