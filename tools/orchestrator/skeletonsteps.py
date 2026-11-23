@@ -18,7 +18,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-from tools.orchestrator import engine, reviewdocs, schemausage, skeleton
+from tools.orchestrator import engine, layout, reviewdocs, schemausage, skeleton
 from tools.orchestrator.config import Config
 
 LATER_STEPS = "rules_later_steps"  # what the skeleton run is told when later steps write the rest
@@ -108,7 +108,8 @@ def prompt_files(cfg: Config, step: str, skeleton_prompt: str) -> list[str]:
     """
     sk = cfg.skeleton
     if step == SKELETON:
-        return [skeleton_prompt, *([LATER_STEPS] if sk.steps else sk.single_run_rules)]
+        later = [LATER_STEPS] if sk.steps else list(sk.single_run_rules)
+        return [skeleton_prompt, layout.PROMPT, *later]
     st = sk.step[step]
     return [n for n in (st.prompt, st.rules) if n]
 

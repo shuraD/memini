@@ -36,6 +36,7 @@ from tools.orchestrator import (
     enqueue,
     gitops,
     inventory,
+    layout,
     moves,
     planner,
     schemausage,
@@ -210,6 +211,7 @@ def check(
     problems += skeleton.unexplained(rows, differs, built=False)
     if sk.steps:  # the separate steps read the stored items from the rows
         problems += skeleton.rw_problems(rows)
+        problems += layout.problems(cfg, sk.doc(KIND, scope), rows)
         if documents:
             problems += skeletonsteps.problems(cfg, scope, rows, known_ids(cfg, scope, cards))
     return rows, report, problems
@@ -323,6 +325,7 @@ def _run(
     rules = sk.step[step].rules if step != KIND else ""
     values["rules"] = engine.render(cfg, rules, **values).strip() if rules else ""
     values["document_rules"] = skeletonsteps.document_rules(cfg, values)
+    values["layout_rules"] = engine.render(cfg, layout.PROMPT, **layout.values(cfg)).strip()
     prompt = engine.render(cfg, prompt_name, **values)
     run_cfg = dataclasses.replace(cfg, max_budget_usd=budget or cfg.max_budget_usd)
     argv = engine.command(

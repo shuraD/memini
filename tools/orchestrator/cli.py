@@ -26,6 +26,7 @@ from tools.orchestrator import (
     gates,
     gitops,
     inventory,
+    layout,
     metrics,
     moves,
     pipeline,
@@ -485,6 +486,16 @@ def _cmd_docs_check(cfg: config.Config, args: argparse.Namespace) -> int:
         f"docs check {args.scope} ({', '.join(only)}): "
         + ("ok" if not found else f"{len(found)} problems")
     )
+    print("\n".join(found))
+    return 1 if found else 0
+
+
+def _cmd_layout_check(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Check a skeleton's planned files against the layout rules."""
+    doc = cfg.skeleton.doc(skeletonstage.KIND, args.scope)
+    rows, _ = skeleton.read(doc)
+    found = layout.problems(cfg, doc, rows)
+    print(f"layout check {args.scope}: " + ("ok" if not found else f"{len(found)} problems"))
     print("\n".join(found))
     return 1 if found else 0
 
@@ -1141,6 +1152,8 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         st = add(name, text)
         st.add_argument("scope")
         st.add_argument("--cards", default="", help="a feature: its card ids, comma separated")
+    lc = add("layout-check", "check a skeleton's planned files: sizes, names, layers, imports")
+    lc.add_argument("scope")
     dc = add("docs-check", "check the documents of the steps after the skeleton")
     dc.add_argument("scope")
     dc.add_argument("--step", help="only the document of this step")
@@ -1216,6 +1229,7 @@ _COMMANDS = {
     "library-review": _cmd_step,
     "reuse-review": _cmd_step,
     "docs-check": _cmd_docs_check,
+    "layout-check": _cmd_layout_check,
     "skeleton-review": _cmd_skeleton_draft,
     "skeleton-approve": _cmd_skeleton_approve,
     "skeleton-stub": _cmd_skeleton_approve,

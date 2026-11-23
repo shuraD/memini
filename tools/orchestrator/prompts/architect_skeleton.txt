@@ -47,6 +47,8 @@ Reuse
 - Every row's Note starts with its functionality line and its verdict: REUSE <row id or file:function>, EXTEND <row id or file:function>: <the extension>, or NEW: <what was searched and not found>. The machine check refuses a Note without both.
 - A citation in a Note names an entry of the capability inventory (<distribution>/<module>:<name>, or <store>:<procedure or function>): the machine check refuses one that does not.
 
+$layout_rules
+
 Flows
 - Write the path of each top caller down to the stored data, step by step. Describe a flow by the kinds of input it handles and how each kind is routed, as the old code did it.
 - Show every capability a reader will look for in the flows that trigger it, also the ones that run as a side effect of a write.
@@ -64,7 +66,7 @@ The skeleton document: $doc_skeleton
 | Id | File | Function | Signature | Cards | Top caller | Used by | Reads | Writes | Note |
 - Id: a short unique id of the row, one token. File: the path of the source file. Function: the qualified name (Class.method for a method). Signature: the exact def line, a | inside it written \|. Cards: the card ids the function serves, - for none. Top caller: <dotted.module>:<function> of every flow the function is on; a row that names itself is a top caller. Used by: the ids of the rows that call it, - for a top caller that nothing calls. Reads and Writes: the stored items the function itself reads and writes, comma separated, each one name: Label, Label.property, REL_TYPE or REL_TYPE.property; - for none. Note: the functionality id, the flag, the reason a row without a card exists.
 - A row of code already on main whose signature an owner-approved fix changes carries the marker APPROVED-FIX and the fix's id in its Note. No other existing row may differ from the code.
-- Size budget: one table with a row per file: the one-line reason the file exists (a layer boundary, a different owner, an entry point; "it would be long" is no reason below the file limit), its function rows, its lines on main today, its estimated lines, and where that stands against the KPI. Then the totals against every measure of the KPI. Where a limit is passed, say what you merged or cut, or list it as a decision.
+- Size budget: one table with a row per file (its columns are under Layout): the one-line reason the file exists (a layer boundary, a different owner, an entry point; "it would be long" is no reason below the file limit), its function rows, its lines on main today, its estimated lines, and where that stands against the KPI. Then the totals against every measure of the KPI. Where a limit is passed, say what you merged or cut, or list it as a decision.
 - Also in this document: the functionalities table, the entry points table, the flows, the feature flags, the decisions for the owner.
 
 $document_rules

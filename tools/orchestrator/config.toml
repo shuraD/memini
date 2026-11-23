@@ -270,6 +270,20 @@ check = "reuse"
 budget_usd = "10"
 timeout_s = 1800
 
+# Layout rules of the planned code (owner 2026-11-23): the limits and the generic names are the
+# same for every project; a project's own config may only tighten them (lower numbers, more
+# names). The architect's prompt states them (rules_layout.txt); the check reads SKELETON's
+# planned files (layout-check, and the stage check once [skeleton] steps is set).
+[layout]
+file_target = 500                       # lines a file aims at
+file_limit = 800                        # lines a file never passes
+function_target = 30                    # lines a function aims at
+function_limit = 60                     # lines a function never passes
+forbidden_names = ["utils", "helpers", "misc", "common"]  # no file or package has such a name
+extra_forbidden_names = []              # the project's own forbidden names
+# the project's layers, from the bottom up: a layer imports only itself and the layers below it
+layers = ["infra", "core", "extensions"]
+
 # The schema census (`schema-census <scope>`, owner 2026-11-23): every stored item from the union
 # of the schema files, the live store (read-only, local host only) and the old code's query strings.
 [schema_census]

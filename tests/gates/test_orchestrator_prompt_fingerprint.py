@@ -18,7 +18,7 @@ import pytest
 from tests.gates.test_orchestrator_enqueue import cfg as enqueue_cfg  # noqa: F401  (a fixture)
 from tests.gates.test_orchestrator_review_docs import REUSE, Writer
 from tests.gates.test_orchestrator_skeleton_stage import GOOD, Stage
-from tools.orchestrator import config, schemausage, skeletonstage, skeletonsteps, state
+from tools.orchestrator import config, layout, schemausage, skeletonstage, skeletonsteps, state
 from tools.orchestrator.executor import Result
 
 MOVED = "skeleton_moved_to_history"
@@ -57,7 +57,7 @@ def test_every_document_of_the_run_records_its_prompt_fingerprint(
     _draft(s)
     sk = s.cfg.skeleton
     files = skeletonsteps.prompt_files(s.cfg, skeletonsteps.SKELETON, skeletonstage.PROMPT)
-    assert files == [skeletonstage.PROMPT, *sk.single_run_rules]
+    assert files == [skeletonstage.PROMPT, layout.PROMPT, *sk.single_run_rules]
     value = skeletonsteps.fingerprint(s.cfg, files)
     assert value.startswith("architect_skeleton sha256:")
     assert {skeletonsteps.recorded(sk.doc(k, "baseline")) for k in sk.documents} == {value}

@@ -191,6 +191,18 @@ class Census:
 
 
 @dataclass(frozen=True)
+class Layout:
+    """The layout rules of planned code (``[layout]``): generic limits, a project's layers."""
+
+    file_target: int = 0  # lines a file aims at
+    file_limit: int = 0  # lines a file never passes
+    function_target: int = 0  # lines a function aims at
+    function_limit: int = 0  # lines a function never passes
+    forbidden_names: tuple[str, ...] = ()  # generic file and package names, the project's added
+    layers: tuple[str, ...] = ()  # from the bottom up: a layer imports itself and those below
+
+
+@dataclass(frozen=True)
 class Config:
     """Every setting the orchestrator uses (see ``config.toml`` for their meaning)."""
 
@@ -276,6 +288,7 @@ class Config:
     skeleton: Skeleton = Skeleton()
     inventory: Inventory = Inventory()
     census: Census = Census()
+    layout: Layout = Layout()
     # the plan stage refuses a module plan whose dependency chain needs more waves than this
     plan_max_waves: int = 4
 
@@ -592,6 +605,29 @@ def _census(repo: Path, raw: Mapping[str, Any], documents: Mapping[str, str]) ->
     return out
 
 
+_LIMITS = ("file_target", "file_limit", "function_target", "function_limit")
+
+
+def _layout(raw: Mapping[str, Any], defaults: Mapping[str, Any]) -> Layout:
+    """Return the ``[layout]`` settings; a project may tighten the defaults, never loosen them.
+
+    The numbers may only go down and the forbidden names may only grow.
+    """
+    for key in _LIMITS:
+        if key in defaults and int(raw.get(key, 0)) > int(defaults[key]):
+            msg = f"[layout] {key} may only be lowered from {defaults[key]}, not {raw[key]}"
+            raise ConfigError(msg)
+    lost = set(_strs(defaults, "forbidden_names")) - set(_strs(raw, "forbidden_names"))
+    if lost:
+        msg = f"[layout] forbidden_names may only grow: {sorted(lost)} removed"
+        raise ConfigError(msg)
+    return Layout(
+        **{k: int(raw.get(k, 0)) for k in _LIMITS},
+        forbidden_names=_strs(raw, "forbidden_names") + _strs(raw, "extra_forbidden_names"),
+        layers=_strs(raw, "layers"),
+    )
+
+
 def load_config(
     repo: Path,
     *,
@@ -602,6 +638,7 @@ def load_config(
     """Return the configuration for ``repo``: defaults < file < env paths < overrides."""
     env = os.environ if env is None else env
     raw: dict[str, Any] = tomllib.loads(DEFAULTS.read_text(encoding="utf-8"))
+    layout_defaults = dict(raw.get("layout", {}))
     user = config_file or (
         Path(env["MEMINI_ORCH_CONFIG"]) if env.get("MEMINI_ORCH_CONFIG") else None
     )
@@ -732,6 +769,7 @@ def load_config(
         version_file=version_file,
         skeleton=_skeleton(repo, raw.get("skeleton", {}), version_file, roles),
         inventory=_inventory(repo, raw.get("inventory", {})),
+        layout=_layout(raw.get("layout", {}), layout_defaults),
         census=_census(
             repo, raw.get("schema_census", {}), raw.get("skeleton", {}).get("documents", {})
         ),
