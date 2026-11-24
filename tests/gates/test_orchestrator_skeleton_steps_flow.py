@@ -61,7 +61,7 @@ class Flow:
             "repo": str(base.repo),
             "cards_dir": str(base.cards_dir),
             "state_dir": str(base.state_dir),
-            "skeleton": {"steps": STEPS},
+            "skeleton": {"steps": STEPS, "pre_steps": []},
             "layout": {"layers": ["memini"]},
             "schema_census": {"files": [str(schema)]},
         }

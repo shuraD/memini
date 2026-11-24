@@ -244,18 +244,10 @@ steps = ["schema-census", "schema-review", "library-review", "reuse-review"]
 # flow-merge merges the scope's flows from its functionalities (the Version file and the cards).
 # The draft move first runs those whose document is missing or written from older prompts (with
 # --steps one it waits: run `<step> <scope>` by hand); the draft never writes their documents.
-# Empty here: the frozen skeleton tests read this file and pin the draft's runs and documents
-# (on here needs OWNER-APPROVED-TEST-CHANGE). Turn it on with a --config file holding:
-#   [skeleton]
-#   pre_steps = ["flow-merge"]
-#   documents.flow = "FLOW-MERGE-{scope}.md"
-#   [skeleton.step.flow-merge]
-#   document = "flow"
-#   prompt = "architect_flow_merge"
-#   check = "flow"
-#   budget_usd = "10"
-#   timeout_s = 1800
-pre_steps = []
+# On by default (owner 2026-11-24, OWNER-APPROVED-TEST-CHANGE); pre_steps = [] turns it off.
+pre_steps = ["flow-merge"]
+# the documents of the pre-steps, by kind; one counts only while its step is in pre_steps
+pre_documents = { flow = "FLOW-MERGE-{scope}.md" }
 # true: once the skeleton passes, the stage runs the steps above itself; false (owner 2026-11-23):
 # it logs the step that waits and goes on to the review; the owner runs each step's command by
 # hand and checks its numbers before the next. Kept true here: 8 frozen skeleton tests read this
@@ -309,6 +301,12 @@ reference_verdicts = { "ADD-READER" = "KEEP", "REMOVE" = "PROPOSE REMOVE" }
 # A step before or after the skeleton draft; its name is its command. document: the one document it writes;
 # prompt: its prompt file (none: a machine step); rules: a rules file its prompt includes; check:
 # the machine check of its document; budget_usd / timeout_s: its own run's limits.
+[skeleton.step.flow-merge]
+document = "flow"
+prompt = "architect_flow_merge"
+check = "flow"
+budget_usd = "10"
+timeout_s = 1800
 [skeleton.step.schema-census]
 document = "schema"
 check = "schema"

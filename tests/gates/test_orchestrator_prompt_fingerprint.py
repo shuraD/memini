@@ -36,7 +36,10 @@ def _own_prompts(s: Stage | Writer, tmp_path: Path) -> Path:
         "prompts_dir": str(prompts),
         "layout": {"layers": ["memini"]},  # this project's code sits in src/memini/
         # a Stage test is about the single run's four documents; a Writer test runs one step
-        "skeleton": {"steps": [] if isinstance(s, Stage) else list(STEP_NAMES)},
+        "skeleton": {
+            "steps": [] if isinstance(s, Stage) else list(STEP_NAMES),
+            "pre_steps": [],
+        },
     }
     s.cfg = config.load_config(s.cfg.repo, overrides=over)
     if isinstance(s, Stage):

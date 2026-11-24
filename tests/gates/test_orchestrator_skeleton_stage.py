@@ -79,6 +79,7 @@ class Stage:
             "state_dir": str(base.state_dir),
             "layout": {"layers": ["memini"]},  # this project's code sits in src/memini/
             "schema_census": {"files": [str(schema)]},
+            "skeleton": {"pre_steps": []},  # flow-merge has its own tests
         }
         self.over = ["--config-json", json.dumps(over)]
         self.cfg = config.load_config(base.repo, overrides=over)

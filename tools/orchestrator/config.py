@@ -536,6 +536,16 @@ def _at_least_one(raw: Mapping[str, Any], key: str, default: int | None) -> int:
     return value
 
 
+def _documents(raw: Mapping[str, Any]) -> dict[str, str]:
+    """Return the document kinds: ``documents``, plus each ``pre_documents`` kind whose step is on.
+
+    A pre-step's document is a document of the run only while the step is in ``pre_steps``.
+    """
+    on = {str(raw.get("step", {}).get(n, {}).get("document", "")) for n in _strs(raw, "pre_steps")}
+    pre = {str(k): str(v) for k, v in raw.get("pre_documents", {}).items() if k in on}
+    return {**{str(k): str(v) for k, v in raw.get("documents", {}).items()}, **pre}
+
+
 def _skeleton(
     repo: Path, raw: Mapping[str, Any], version_file: Path, roles: Mapping[str, Role]
 ) -> Skeleton:
@@ -548,7 +558,7 @@ def _skeleton(
         author=str(raw.get("author", "")),
         reviewer=str(raw.get("reviewer", "")),
         dir=path("dir") or version_file.parent,
-        documents={str(k): str(v) for k, v in raw.get("documents", {}).items()},
+        documents=_documents(raw),
         inventories=path("inventories") or version_file.parent,
         old_code=path("old_code"),
         old_code_skip=_strs(raw, "old_code_skip"),
@@ -587,6 +597,8 @@ def _skeleton(
         msg = "[skeleton] documents needs a 'skeleton' entry and {scope} in every pattern"
         raise ConfigError(msg)
     for name, st in out.step.items():
+        if st.document in raw.get("pre_documents", {}) and name not in out.pre_steps:
+            continue  # a pre-step that is off: its document is no document of the run
         if st.document not in out.documents or st.document == "skeleton":
             msg = f"[skeleton.step.{name}] document {st.document!r} is not a later document kind"
             raise ConfigError(msg)
