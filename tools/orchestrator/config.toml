@@ -296,6 +296,8 @@ reference_verdicts = { "ADD-READER" = "KEEP", "REMOVE" = "PROPOSE REMOVE" }
 "Properties kept" = "label and type properties of the schema document with the verdict KEEP or ADD"
 "Reuse open findings" = "rows of the reuse review's findings table"
 "Reuse past merges" = "rows of the reuse review's Old functions table"
+"Design choices" = "design choices (Choice of a design choices table) of the documents"
+"Design choices not the cheapest" = "design choices whose chosen option has more lines of code + lines of config than another option (computed by the machine; not refused)"
 "Step" = "step {value}: done (its document written, its check passed when it last ran) or not, and the problems its check finds now"
 
 # A step before or after the skeleton draft; its name is its command. document: the one document it writes;

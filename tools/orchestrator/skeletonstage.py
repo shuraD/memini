@@ -27,7 +27,7 @@ import os
 import re
 import shutil
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -119,7 +119,11 @@ LATER = "not in this version"  # an old command table's Top caller row cell: not
 
 
 def method_problems(
-    cfg: Config, doc: Path, rows: Sequence[skeleton.Row], scope_text: str | None = None
+    cfg: Config,
+    doc: Path,
+    rows: Sequence[skeleton.Row],
+    scope_text: str | None = None,
+    flows: Collection[str] = (),
 ) -> list[str]:
     """Return where the document breaks the architect's method (each names its row or entry).
 
@@ -128,7 +132,8 @@ def method_problems(
     PORT names a function of the old code (``port_problems``), every entry point of the
     repository is in the entry point table or is a top caller, and every command of the old code
     the scope needs has a top caller of its own (``old_command_problems``; ``scope_text``), and
-    a design choices table follows the flow-merge rules (``flowmerge.design_problems``).
+    a design choices table follows the flow-merge rules (``flowmerge.design_problems``; its Used
+    by names ``flows``, the flows of the flow-merge document).
     """
     found: list[str] = port_problems(cfg, rows)
     inv = inventory.load(cfg) or {}
@@ -154,7 +159,11 @@ def method_problems(
             found.append(
                 f"entry point {name} ({at}) is neither in the entry point table nor a top caller"
             )
-    return found + old_command_problems(cfg, doc, rows, scope_text) + flowmerge.design_problems(doc)
+    return (
+        found
+        + old_command_problems(cfg, doc, rows, scope_text)
+        + flowmerge.design_problems(doc, flows)
+    )
 
 
 def _defined(path: Path) -> set[str]:
@@ -376,7 +385,9 @@ def check(
     problems += [f"card {c} has no function" for c in report.missing]
     problems += report.problems
     evidence = card_evidence(cfg, scope, cards)
-    problems += method_problems(cfg, sk.doc(KIND, scope), rows, evidence)
+    problems += method_problems(
+        cfg, sk.doc(KIND, scope), rows, evidence, skeletonsteps.flows(cfg, scope)
+    )
     problems += skeleton.unexplained(rows, differs, built=False)
     if sk.steps:  # the separate steps read the stored items from the rows
         problems += skeleton.rw_problems(rows)

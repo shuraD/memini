@@ -431,7 +431,8 @@ def _cmd_skeleton_check(cfg: config.Config, args: argparse.Namespace) -> int:
         rows, args.version, skeletonstage._versions(cfg, args.version, cards), squads
     )
     report.problems[:0] = bad
-    report.problems += skeletonstage.method_problems(cfg, doc, rows)
+    flows = skeletonsteps.flows(cfg, args.version)
+    report.problems += skeletonstage.method_problems(cfg, doc, rows, flows=flows)
     if cfg.skeleton.steps:
         report.problems += skeleton.rw_problems(rows)
     print(f"skeleton {doc} against version {args.version}")
@@ -530,7 +531,10 @@ def _cmd_step(cfg: config.Config, args: argparse.Namespace) -> int:
     cards = [c for c in args.cards.split(",") if c] or skeletonstage.scope_cards(cfg, args.scope)
     found = skeletonstage.run_step(cfg, args.scope, cards, args.cmd)
     _stats(cfg, args.scope, cards)
-    return _print_step(cfg, args.cmd, args.scope, found)
+    code = _print_step(cfg, args.cmd, args.scope, found)
+    if notes := skeletonsteps.notes(cfg, args.scope, [args.cmd]):
+        print("\n".join(notes))
+    return code
 
 
 def _cmd_docs_check(cfg: config.Config, args: argparse.Namespace) -> int:
@@ -546,7 +550,7 @@ def _cmd_docs_check(cfg: config.Config, args: argparse.Namespace) -> int:
         f"docs check {args.scope} ({', '.join(only)}): "
         + ("ok" if not found else f"{len(found)} problems")
     )
-    print("\n".join(found))
+    print("\n".join([*found, *skeletonsteps.notes(cfg, args.scope, only)]))
     return 1 if found else 0
 
 

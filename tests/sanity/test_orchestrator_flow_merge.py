@@ -19,9 +19,9 @@ FLOWS = (
     "| ingest-url | S9 | A2 | stores: facts -> ids | - | Entity |\n"
 )
 KNOWN = {"A1", "A2", "A3"}
-DESIGN = (
-    "| Choice | Option | Lines of code | Lines of config | Cost to add one variant "
-    "| Maintenance | Chosen |\n|---|---|---|---|---|---|---|\n"
+DESIGN = FLOWS + (
+    "\n| Choice | Option | Lines of code | Lines of config | Cost to add one variant "
+    "| Maintenance | Used by | Why | Chosen |\n|---|---|---|---|---|---|---|---|---|\n"
 )
 HEAD = (
     "| Id | File | Function | Signature | Cards | Top caller | Used by | Note |\n"
@@ -58,7 +58,8 @@ def test_a_merge_reports_the_level_above_until_a_why_not(tmp_path: Path) -> None
     """Rule: once merged the previous steps share an id, so the check asks one level up; a
     Not merged row with its reason settles that pair."""
     merged = FLOWS.replace("| S4 |", "| S2 |") + (
-        "\n| Steps | Merged into | Why |\n|---|---|---|\n| S2, S4 | S2 | both parse text |\n"
+        "\n| Steps | Merged into | Used by | Why |\n|---|---|---|---|\n"
+        "| S2, S4 | S2 | ingest-file, ingest-url | both parse text |\n"
     )
     assert flowmerge.problems(_doc(tmp_path, merged), KNOWN) == [
         "flows ingest-file and ingest-url meet at S2: go one level up: merge S1 and S3 "
@@ -81,9 +82,11 @@ def test_a_functionality_must_be_a_card_of_the_scope(tmp_path: Path) -> None:
 def test_a_design_choice_needs_two_options_numbers_and_one_chosen(tmp_path: Path) -> None:
     """Rule: a choice has at least 2 options, whole numbers of lines, exactly one Chosen yes."""
     text = DESIGN + (
-        "| extractors | one class per format | 120 | 0 | 40 lines, 1 file | release | yes |\n"
-        "| extractors | one extractor + config | many | 10 | 2 config lines | config | yes |\n"
-        "| retries | the library | 5 | 0 | 0 | none | no |\n"
+        "| extractors | one class per format | 120 | 0 | 40 lines, 1 file | release "
+        "| ingest-file | A1 | yes |\n"
+        "| extractors | one extractor + config | many | 10 | 2 config lines | config "
+        "| ingest-file | A1 | yes |\n"
+        "| retries | the library | 5 | 0 | 0 | none | ingest-url | A3 | no |\n"
     )
     assert flowmerge.design_problems(_doc(tmp_path, text)) == [
         "design choice extractors: option one extractor + config: Lines of code is no number",
@@ -96,8 +99,9 @@ def test_a_design_choice_needs_two_options_numbers_and_one_chosen(tmp_path: Path
 def test_a_chosen_config_longer_than_the_code_it_replaces_is_refused(tmp_path: Path) -> None:
     """Rule: the chosen option's config may not be longer than a replaced option's code."""
     text = DESIGN + (
-        "| parsers | one parser per format | 30 | 0 | 30 lines | release | no |\n"
-        "| parsers | one parser + config | 10 | 45 | 9 config lines | config | yes |\n"
+        "| parsers | one parser per format | 30 | 0 | 30 lines | release | ingest-url | A3 | no |\n"
+        "| parsers | one parser + config | 10 | 45 | 9 config lines | config | ingest-url | A3 "
+        "| yes |\n"
     )
     assert flowmerge.design_problems(_doc(tmp_path, text)) == [
         "design choice parsers: option one parser + config: config longer than the code it "

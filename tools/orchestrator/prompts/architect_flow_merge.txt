@@ -27,15 +27,16 @@ The flows
 
 Merge bottom-up
 - Where two flows reach the same step, go one level up: can their two previous steps be merged too (the same work, the same input and output)? If yes, merge them (give them one Step id) and go up again. If not, say why, and move to the next meeting point.
-- Record every merge in one table: | Steps | Merged into | Why | (Steps: the ids that were merged, comma separated).
+- Record every merge in one table whose header is exactly this: | Steps | Merged into | Used by | Why | (Steps: the ids that were merged, comma separated; Used by: the flow ids, Flow of the Flows table, that pass through the merged step, comma separated; Why: why the steps are the same work, naming its evidence: a card id, an old-code file:line, or the cost numbers).
 - Record every pair you do not merge in one table: | Steps | Why not | (Steps: the two ids, comma separated).
 - Merge by architecture too: the same behaviour with different data (one extractor per file format, one parser per source) becomes one design: a parent class and children, or one function with a parser and a config. Different data is no reason for a second implementation.
 
 Design choices: compute, then pick the cheapest
 - For every design choice (a merge by architecture, a class family, a config table against code) compare at least 2 options in one table whose header is exactly this:
-| Choice | Option | Lines of code | Lines of config | Cost to add one variant | Maintenance | Chosen |
-- Choice: the same name on every row of one choice. Lines of code and Lines of config: whole numbers you computed. Cost to add one variant: the code, files, tests and time one more variant needs. Maintenance: what a change needs (a config edit or a code release). Chosen: yes for exactly one option of each choice, no for the others.
-- Pick the cheapest option. A config that grows longer than the code it replaces is rejected: the machine check refuses a chosen option whose lines of config exceed the lines of code of an option it replaces.
+| Choice | Option | Lines of code | Lines of config | Cost to add one variant | Maintenance | Used by | Why | Chosen |
+- Choice: the same name on every row of one choice. Lines of code and Lines of config: whole numbers you computed. Cost to add one variant: the code, files, tests and time one more variant needs. Maintenance: what a change needs (a config edit or a code release). Used by: the flow ids (Flow of the Flows table) that use this choice, comma separated. Why: for the chosen option why it was chosen, for the others why not. Chosen: yes for exactly one option of each choice, no for the others.
+- Every Why names its evidence: a card id, an old-code file:line, or the cost numbers. The machine check refuses an empty Why or Used by, and a Used by flow id that is not in the Flows table; the same holds for every row of the Merges table.
+- Pick the cheapest option. The machine computes the cheapest (lines of code + lines of config) and the check reports, per choice, whether the chosen option is the cheapest; where it is not, the Why says why. A config that grows longer than the code it replaces is rejected: the machine check refuses a chosen option whose lines of config exceed the lines of code of an option it replaces.
 - Reuse first, less code fewer bugs, generic, no over-engineering: only what the cards ask for, no option without a second real use.
 
 Before you stop

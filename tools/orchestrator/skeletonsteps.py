@@ -75,6 +75,8 @@ CHECKS: dict[str, Check] = {
     "reuse": _reuse,
     "flow": _flow,
 }
+# what a check reports besides its problems, by check name: lines that refuse nothing
+NOTES: dict[str, Callable[[Path], list[str]]] = {"flow": flowmerge.cheapest_lines}
 # what the machine writes again after a model run of a step with this check (its own cells)
 AFTER: dict[str, Callable[[Config, str, Sequence[skeleton.Row]], None]] = {"schema": _schema_cells}
 
@@ -113,6 +115,30 @@ def problems(
         doc = sk.doc(step.document, scope)
         found += [f"{doc.name}: {p}" for p in CHECKS[step.check](cfg, scope, doc, rows, known)]
     return found
+
+
+def notes(cfg: Config, scope: str, only: Sequence[str]) -> list[str]:
+    """Return what the checks of the ``only`` steps report besides their problems (``NOTES``)."""
+    sk = cfg.skeleton
+    docs = {
+        sk.step[n].check: sk.doc(sk.step[n].document, scope)
+        for n in only
+        if sk.step[n].check in NOTES
+    }
+    return [
+        f"{doc.name}: {line}"
+        for check, doc in docs.items()
+        if doc.is_file()
+        for line in NOTES[check](doc)
+    ]
+
+
+def flows(cfg: Config, scope: str) -> set[str]:
+    """Return the flows of the pre-steps' documents (a skeleton design choice is used by them)."""
+    sk = cfg.skeleton
+    return set[str]().union(
+        *(flowmerge.flow_ids(sk.doc(sk.step[n].document, scope)) for n in sk.pre_steps)
+    )
 
 
 def draft_documents(cfg: Config) -> list[str]:

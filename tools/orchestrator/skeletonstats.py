@@ -15,7 +15,9 @@ for removal, with a lost reader, waiting, and the baseline's kept properties, wi
 kind. A third lists every item with a lost reader: its old readers and why no new one reads it.
 With ``--compare`` a fourth compares by functionality: the rows per card in both skeletons, a row
 with no card counting for the cards it inherits through Used by (``skeleton.served``). The old
-code's functions per card are not counted: no table of the documents gives them.
+code's functions per card are not counted: no table of the documents gives them. A last table
+lists every design choice of the documents: its chosen option and the cheapest one, by lines of
+code + lines of config, computed by the machine (``flowmerge.cheapest``).
 What each number means comes from ``[skeleton.stats]``.
 """
 
@@ -27,7 +29,7 @@ from collections.abc import Callable, Mapping, Sequence
 from functools import partial
 from pathlib import Path
 
-from tools.orchestrator import inventory, reviewdocs, schemausage, skeleton
+from tools.orchestrator import flowmerge, inventory, reviewdocs, schemausage, skeleton
 from tools.orchestrator.config import Config
 
 HEADER = ("Name", "Pipeline", "Baseline", "What the number means")
@@ -360,6 +362,31 @@ def card_table(doc: Path, reference: Path | None) -> tuple[list[str], Counts]:
     }
 
 
+DESIGN_HEADER = ("Choice", "Chosen", "Chosen total", "Cheapest option", "Cheapest total", "Why")
+
+
+def design_table(docs: Sequence[Path]) -> tuple[list[str], Counts]:
+    """Return the design choices table's lines and its counts (none: no design choice).
+
+    One row per design choice of ``docs`` (a missing document has none): its chosen option and
+    the cheapest one with their lines of code + config, and the chosen row's Why.
+    """
+    costs = [c for d in docs for c in flowmerge.cheapest(d)]
+    if not costs:
+        return [], {}
+    lines = ["", "## Design choices", "", "| " + " | ".join(DESIGN_HEADER) + " |"]
+    lines.append("|" + "---|" * len(DESIGN_HEADER))
+    for c in costs:
+        cells = [c.choice, c.chosen, c.chosen_total, c.cheapest, c.cheapest_total, c.why]
+        lines.append(
+            "| " + " | ".join(str(x) if x not in ("", None) else "-" for x in cells) + " |"
+        )
+    return lines, {
+        "Design choices": len(costs),
+        "Design choices not the cheapest": sum(c.dearer for c in costs),
+    }
+
+
 # the document kinds counted after the skeleton, and how ([skeleton] documents)
 COUNTERS: dict[str, Callable[[Path], Counts]] = {
     "schema": _schema,
@@ -383,7 +410,7 @@ def counts(cfg: Config, folder: Path, scope: str, verdict: re.Pattern[str]) -> C
         doc = folder / sk.doc(kind, scope).name if kind in sk.documents else None
         if doc is not None and doc.is_file():
             found |= count(doc)
-    return found
+    return found | design_table([folder / sk.doc(k, scope).name for k in sk.documents])[1]
 
 
 def _meaning(cfg: Config, name: str) -> str:
@@ -431,6 +458,7 @@ def write(
     lines += labels
     lines += lost_readers(cfg, scope)
     lines += per_card
+    lines += design_table([sk.doc(k, scope) for k in sk.documents])[0]
     out = sk.dir / sk.stats_document.format(scope=scope)
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return out
