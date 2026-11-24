@@ -13,6 +13,9 @@ says whether it is done and how many problems its check finds now. A second tabl
 owner's rule per node label and relationship type: its properties kept (KEEP + ADD), proposed
 for removal, with a lost reader, waiting, and the baseline's kept properties, with totals per
 kind. A third lists every item with a lost reader: its old readers and why no new one reads it.
+With ``--compare`` a fourth compares by functionality: the rows per card in both skeletons, a row
+with no card counting for the cards it inherits through Used by (``skeleton.served``). The old
+code's functions per card are not counted: no table of the documents gives them.
 What each number means comes from ``[skeleton.stats]``.
 """
 
@@ -85,6 +88,7 @@ def _skeleton(verdict: re.Pattern[str], groups: dict[str, str], doc: Path) -> Co
         "Functions": len(rows),
         "Files": len({r.file for r in rows}),
         "Cards covered": len({c for r in rows for c in r.cards}),
+        "Cards covered (with inherited)": len(set[str]().union(*skeleton.served(rows))),
         "Top callers": sum(r.top for r in rows),
         "Functions with no card": sum(not r.cards for r in rows),
     }
@@ -329,6 +333,33 @@ def _reuse(doc: Path) -> Counts:
     }
 
 
+CARD_HEADER = ("Card", "Pipeline rows", "Reference rows")
+
+
+def _per_card(doc: Path) -> Counter[str]:
+    """Return card -> the skeleton rows that serve it, inherited cards too."""
+    rows, _ = skeleton.read(doc)
+    return Counter(c for cards in skeleton.served(rows) for c in cards)
+
+
+def card_table(doc: Path, reference: Path | None) -> tuple[list[str], Counts]:
+    """Return the rows-per-card table's lines and its summary counts (none: no reference).
+
+    ``doc`` is the pipeline's skeleton document, ``reference`` the same-named one of --compare.
+    """
+    if reference is None or not doc.is_file() or not reference.is_file():
+        return [], {}
+    mine, ref = _per_card(doc), _per_card(reference)
+    lines = ["", "## Rows per card", "", "| " + " | ".join(CARD_HEADER) + " |"]
+    lines.append("|" + "---|" * len(CARD_HEADER))
+    lines += [f"| {c} | {mine[c]} | {ref[c]} |" for c in sorted({*mine, *ref})]
+    return lines, {
+        "Cards same row count": sum(mine[c] == ref[c] for c in mine.keys() & ref.keys()),
+        "Cards only in pipeline": len(mine.keys() - ref.keys()),
+        "Cards only in reference": len(ref.keys() - mine.keys()),
+    }
+
+
 # the document kinds counted after the skeleton, and how ([skeleton] documents)
 COUNTERS: dict[str, Callable[[Path], Counts]] = {
     "schema": _schema,
@@ -385,7 +416,9 @@ def write(
     mine = counts(cfg, sk.dir, scope, verdict)
     base = counts(cfg, compare, scope, verdict) if compare else {}
     labels, totals, base_totals = label_table(cfg, scope, compare)
-    mine |= totals
+    doc = sk.doc("skeleton", scope)
+    per_card, card_counts = card_table(doc, compare / doc.name if compare else None)
+    mine |= totals | card_counts
     base |= base_totals if base else {}
     names = list(dict.fromkeys([*mine, *base]))
     lines = [f"# Skeleton stats: {scope}", "", "| " + " | ".join(HEADER) + " |"]
@@ -397,6 +430,7 @@ def write(
         lines.append(f"| {name} | {value} | {NONE} | {_meaning(cfg, name)} |")
     lines += labels
     lines += lost_readers(cfg, scope)
+    lines += per_card
     out = sk.dir / sk.stats_document.format(scope=scope)
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return out

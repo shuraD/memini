@@ -240,6 +240,22 @@ timeout_s = 5400              # the draft run's time limit; 0 = engine_timeout_s
 # any step set, every skeleton row must declare its Reads and Writes. Empty: one run writes
 # every document (the flow the frozen stage tests pin).
 steps = ["schema-census", "schema-review", "library-review", "reuse-review"]
+# the steps that run BEFORE the skeleton draft, in order, each its own run (owner 2026-11-24):
+# flow-merge merges the scope's flows from its functionalities (the Version file and the cards).
+# The draft move first runs those whose document is missing or written from older prompts (with
+# --steps one it waits: run `<step> <scope>` by hand); the draft never writes their documents.
+# Empty here: the frozen skeleton tests read this file and pin the draft's runs and documents
+# (on here needs OWNER-APPROVED-TEST-CHANGE). Turn it on with a --config file holding:
+#   [skeleton]
+#   pre_steps = ["flow-merge"]
+#   documents.flow = "FLOW-MERGE-{scope}.md"
+#   [skeleton.step.flow-merge]
+#   document = "flow"
+#   prompt = "architect_flow_merge"
+#   check = "flow"
+#   budget_usd = "10"
+#   timeout_s = 1800
+pre_steps = []
 # true: once the skeleton passes, the stage runs the steps above itself; false (owner 2026-11-23):
 # it logs the step that waits and goes on to the review; the owner runs each step's command by
 # hand and checks its numbers before the next. Kept true here: 8 frozen skeleton tests read this
@@ -270,6 +286,10 @@ reference_verdicts = { "ADD-READER" = "KEEP", "REMOVE" = "PROPOSE REMOVE" }
 "Functions" = "function rows of the skeleton"
 "Files" = "distinct files the function rows name"
 "Cards covered" = "distinct card ids the function rows serve"
+"Cards covered (with inherited)" = "distinct card ids the function rows serve, a row with no card serving those of the rows that call it (Used by, transitively)"
+"Cards same row count" = "cards served by as many rows in the pipeline as in the reference skeleton (--compare; inherited cards counted in both)"
+"Cards only in pipeline" = "cards served by rows of the pipeline's skeleton and by none of the reference skeleton (--compare)"
+"Cards only in reference" = "cards served by rows of the reference skeleton and by none of the pipeline's (--compare)"
 "Top callers" = "function rows that name themselves as their top caller"
 "Top callers serving" = "top callers in a file whose top callers serve interfaces of group {value} most (by name: the interface's name, or _<name> at the function's end, else the function's name at the interface's end) of the interface scan of the repository and the old code (other: no group)"
 "Functions with no card" = "function rows with no card id"
@@ -286,7 +306,7 @@ reference_verdicts = { "ADD-READER" = "KEEP", "REMOVE" = "PROPOSE REMOVE" }
 "Reuse past merges" = "rows of the reuse review's Old functions table"
 "Step" = "step {value}: done (its document written, its check passed when it last ran) or not, and the problems its check finds now"
 
-# A step after the skeleton draft; its name is its command. document: the one document it writes;
+# A step before or after the skeleton draft; its name is its command. document: the one document it writes;
 # prompt: its prompt file (none: a machine step); rules: a rules file its prompt includes; check:
 # the machine check of its document; budget_usd / timeout_s: its own run's limits.
 [skeleton.step.schema-census]

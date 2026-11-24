@@ -10,6 +10,7 @@ Inputs (read only; you change none of them)
 - The inventories with the old code's evidence: $inventories
 - The old code: $old_code
 - The code already on the main branch: $repo
+- The flow-merge documents, written before this run (the flows, merges and design choices you follow): $pre_documents
 - The capability inventory, its summary first: $inventory_summary (one block per package and data store, and the notes file). Every installed package, the standard library and the data store's procedures, functions, indexes and constraints, with signatures: $inventory (large: search it, do not read it whole)
 - The size KPI the owner set:
 -----
@@ -36,6 +37,12 @@ How to work
 - Every interface row (a top caller of a CLI command, an MCP tool, an API call) only wraps one core row: its Note says calls <core row id>, it reads and writes nothing itself, and the interfaces of one action (an MCP tool and a CLI command of the same name) call the same core row. The machine check refuses an interface row without it.
 - Every write goes through one gateway row that calls the write guard; every writer row is used only by that gateway.
 - Every claim carries its evidence: a card id, an old-code file and line, a file and line of an installed package, or a read-only query you ran. What you could not check is listed as not verified, never stated as fact.
+
+Functionality first
+- The skeleton follows the flows, the merges and the design choices of the flow-merge documents: a merged step is one function, a design choice is built as chosen.
+- Every row serves a functionality: the card ids in its Cards, or, for a helper row with Cards -, the cards of the rows that call it (Used by, transitively). The machine check refuses a row that reaches no card.
+- Every design choice the skeleton makes itself goes in one table whose header is exactly this, at least 2 options per choice, whole numbers of lines you computed, Chosen yes for exactly one option (the cheapest); a config longer than the code it replaces is refused:
+| Choice | Option | Lines of code | Lines of config | Cost to add one variant | Maintenance | Chosen |
 
 One functionality, every interface
 - Every interface that offers a functionality calls the SAME function. An interface never gets its own second implementation; the difference between interfaces is only the interface.

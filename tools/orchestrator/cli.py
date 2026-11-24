@@ -519,7 +519,7 @@ def _cmd_schema_check(cfg: config.Config, args: argparse.Namespace) -> int:
 
 
 def _cmd_step(cfg: config.Config, args: argparse.Namespace) -> int:
-    """Run one step after the skeleton draft alone, on the current documents; print its check.
+    """Run one step around the skeleton draft alone, on the current documents; print its check.
 
     With ``[skeleton] auto_steps`` false it refuses while the previous step is not done.
     """
@@ -534,11 +534,12 @@ def _cmd_step(cfg: config.Config, args: argparse.Namespace) -> int:
 
 
 def _cmd_docs_check(cfg: config.Config, args: argparse.Namespace) -> int:
-    """Check the documents the steps after the skeleton write (all of them, or one step's)."""
+    """Check the documents the steps around the skeleton write (all of them, or one step's)."""
     sk = cfg.skeleton
     cards = [c for c in args.cards.split(",") if c] or skeletonstage.scope_cards(cfg, args.scope)
-    rows, _ = skeleton.read(sk.doc(skeletonstage.KIND, args.scope))
-    only = [args.step] if args.step else list(sk.steps or sk.step)
+    doc = sk.doc(skeletonstage.KIND, args.scope)
+    rows, _ = skeleton.read(doc) if doc.is_file() else ([], [])  # a pre-step: no skeleton yet
+    only = [args.step] if args.step else list((*sk.pre_steps, *sk.steps) or sk.step)
     known = skeletonstage.known_ids(cfg, args.scope, cards)
     found = skeletonsteps.problems(cfg, args.scope, rows, known, only=only)
     print(
@@ -1222,6 +1223,7 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         ("schema-review", "fill the schema document's purpose, card and reader kind (one run)"),
         ("library-review", "write the library usage review of a scope's skeleton (one run)"),
         ("reuse-review", "write the reuse review of a scope's skeleton (one run)"),
+        ("flow-merge", "merge a scope's flows from its functionalities, before the skeleton"),
     ):
         st = add(name, text)
         st.add_argument("scope")
@@ -1306,6 +1308,7 @@ _COMMANDS = {
     "schema-review": _cmd_step,
     "library-review": _cmd_step,
     "reuse-review": _cmd_step,
+    "flow-merge": _cmd_step,
     "skeleton-stats": _cmd_skeleton_stats,
     "docs-check": _cmd_docs_check,
     "layout-check": _cmd_layout_check,

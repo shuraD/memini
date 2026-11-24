@@ -36,6 +36,7 @@ from tools.orchestrator import (
     docfix,
     engine,
     enqueue,
+    flowmerge,
     gitops,
     inventory,
     layout,
@@ -126,7 +127,8 @@ def method_problems(
     verdict REUSE, EXTEND, PORT or NEW, and an inventory entry a Note cites exists. Always: a
     PORT names a function of the old code (``port_problems``), every entry point of the
     repository is in the entry point table or is a top caller, and every command of the old code
-    the scope needs has a top caller of its own (``old_command_problems``; ``scope_text``).
+    the scope needs has a top caller of its own (``old_command_problems``; ``scope_text``), and
+    a design choices table follows the flow-merge rules (``flowmerge.design_problems``).
     """
     found: list[str] = port_problems(cfg, rows)
     inv = inventory.load(cfg) or {}
@@ -152,7 +154,7 @@ def method_problems(
             found.append(
                 f"entry point {name} ({at}) is neither in the entry point table nor a top caller"
             )
-    return found + old_command_problems(cfg, doc, rows, scope_text)
+    return found + old_command_problems(cfg, doc, rows, scope_text) + flowmerge.design_problems(doc)
 
 
 def _defined(path: Path) -> set[str]:
@@ -426,6 +428,8 @@ def _values(
         "repo": str(cfg.repo),
         "kpi": kpi(cfg),
         "documents": "\n".join(f"- {docs[k]}" for k in own),
+        "pre_documents": "\n".join(f"- {docs[sk.step[n].document]}" for n in sk.pre_steps)
+        or "none",
         "doc": str(docs[own[0]]),
         "census": str(schemausage.path(cfg, scope)),
         "check_command": " ".join(argv_check) + (note if step == KIND else ""),
@@ -465,7 +469,7 @@ def _run(
     docs = {k: sk.doc(k, scope) for k in sk.documents}
     if step == KIND:
         prompt_name, budget, timeout = PROMPT, sk.budget_usd, sk.timeout_s
-        own = [KIND] if sk.steps else list(sk.documents)
+        own = skeletonsteps.draft_documents(cfg)
     else:
         st = sk.step[step]
         prompt_name, own = st.prompt, [st.document]
@@ -556,9 +560,10 @@ def gate(cfg: Config, scope: str, cards: Sequence[str]) -> tuple[list[skeleton.R
 
 
 def run_step(cfg: Config, scope: str, cards: Sequence[str], step: str) -> list[str]:
-    """Run one step after the skeleton draft alone; return its document's problems (none: ok).
+    """Run one step around the skeleton draft alone; return its document's problems (none: ok).
 
-    It runs only once the skeleton passes its own check with Reads and Writes declared. A
+    A later step runs only once the skeleton passes its own check with Reads and Writes
+    declared; a pre-step (``[skeleton] pre_steps``) runs before the skeleton exists. A
     machine step writes its document; a step with a prompt runs the author's agent on the
     current documents (told the current check output), then the machine writes its own cells
     of that document again.
@@ -573,7 +578,7 @@ def run_step(cfg: Config, scope: str, cards: Sequence[str], step: str) -> list[s
     ):
         msg = f"[skeleton.step.{step}] names no machine step or no known check"
         raise ValueError(msg)
-    rows, found = gate(cfg, scope, cards)
+    rows, found = ([], []) if step in sk.pre_steps else gate(cfg, scope, cards)
     if found:
         head = f"the skeleton of {scope} fails its check, {step} waits for it"
         return [f"{p} {skeleton.OWNED}" for p in (head, *found)]
@@ -641,13 +646,17 @@ def _step_rows(cfg: Config, scope: str, cards: Sequence[str]) -> list[tuple[str,
     """Return a (name, value) row per step: done or not, and its check's problems now."""
     sk = cfg.skeleton
     rows, found = gate(cfg, scope, cards)
-    steps = [("Step skeleton", f"{'not done' if found else 'done'}, {len(found)} problems")]
     known = known_ids(cfg, scope, cards)
-    for at, step in enumerate(sk.steps):
-        then = sk.steps[at + 1] if at + 1 < len(sk.steps) else ""
+
+    def row(step: str, then: str = "") -> tuple[str, str]:
         done = "done" if step_done(cfg, scope, step, then=then) else "not done"
         n = len(skeletonsteps.problems(cfg, scope, rows, known, only=[step]))
-        steps.append((f"Step {step}", f"{done}, {n} problems"))
+        return (f"Step {step}", f"{done}, {n} problems")
+
+    steps = [row(step) for step in sk.pre_steps]
+    steps.append(("Step skeleton", f"{'not done' if found else 'done'}, {len(found)} problems"))
+    for at, step in enumerate(sk.steps):
+        steps.append(row(step, sk.steps[at + 1] if at + 1 < len(sk.steps) else ""))
     return steps
 
 
@@ -660,7 +669,8 @@ def stats(cfg: Config, scope: str, cards: Sequence[str], compare: Path | None = 
     try:
         steps = _step_rows(cfg, scope, cards)
     except (OSError, ValueError):
-        steps = [(f"Step {s}", skeletonstats.NONE) for s in (KIND, *cfg.skeleton.steps)]
+        names = (*cfg.skeleton.pre_steps, KIND, *cfg.skeleton.steps)
+        steps = [(f"Step {s}", skeletonstats.NONE) for s in names]
     return skeletonstats.write(cfg, scope, steps, VERDICT, compare)
 
 
@@ -697,15 +707,24 @@ def to_history(
 
 
 def later_steps(cfg: Config, scope: str, cards: Sequence[str]) -> list[str]:
-    """Run the configured steps after the skeleton in order; return every problem left.
+    """Run the configured steps after the skeleton in order, then the whole stage check.
+
+    Return every problem left (``run_steps``, then the check).
+    """
+    left = run_steps(cfg, scope, cards, cfg.skeleton.steps)
+    return list(dict.fromkeys([*check(cfg, scope, cards)[2], *left]))
+
+
+def run_steps(cfg: Config, scope: str, cards: Sequence[str], names: Sequence[str]) -> list[str]:
+    """Run the steps ``names`` in order; return the problems their documents keep.
 
     A machine step runs once (its document may still lack the cells a later review fills); a
     step with a prompt whose document fails its check runs again, up to ``max_rounds`` runs,
     while a problem it can fix is left: problems unchanged after a run, or only the skeleton's
-    (``skeleton.OWNED``), stop it. Then the whole stage check runs.
+    (``skeleton.OWNED``), stop it.
     """
     left: list[str] = []
-    for name in cfg.skeleton.steps:
+    for name in names:
         found = run_step(cfg, scope, cards, name)
         for _ in range(cfg.max_rounds - 1) if cfg.skeleton.step[name].prompt else ():
             if all(skeleton.OWNED in p for p in found):
@@ -716,7 +735,7 @@ def later_steps(cfg: Config, scope: str, cards: Sequence[str]) -> list[str]:
                 break
         left += found if cfg.skeleton.step[name].prompt else []
         stats(cfg, scope, cards)
-    return list(dict.fromkeys([*check(cfg, scope, cards)[2], *left]))
+    return left
 
 
 def _rounds(cfg: Config, who: str) -> int:
@@ -729,9 +748,38 @@ def _rounds(cfg: Config, who: str) -> int:
     return len(asked) - 1 - last_person
 
 
+def _before_draft(cfg: Config, move: moves.Move, scope: str, cards: Sequence[str]) -> str:
+    """Move old documents to the history, run the pre-steps; return why the draft stops ("").
+
+    ``fresh`` moves every document; a skeleton written from other prompt files moves the draft's
+    own. The pending pre-steps run in order (``run_steps``); with ``auto`` false the owner runs
+    each by hand and the draft waits; a pre-step document that still fails goes to the owner.
+    """
+    sk = cfg.skeleton
+    files = skeletonsteps.prompt_files(cfg, KIND, PROMPT)
+    if move["payload"].get("fresh"):
+        to_history(cfg, scope)
+    elif skeletonsteps.stale(sk.doc(KIND, scope), skeletonsteps.fingerprint(cfg, files)):
+        own = skeletonsteps.draft_documents(cfg)
+        to_history(cfg, scope, own, why="the skeleton prompt changed")
+    before = skeletonsteps.pending(cfg, scope)
+    if before and not auto(cfg, move):
+        text = f"the draft waits: run `{before[0]} {scope}`, then skeleton-draft {scope}"
+        state.ops_log(cfg, move["task"], "skeleton_step_waiting", text, next=before[0])
+        return text
+    if left := run_steps(cfg, scope, cards, before):
+        found = "; ".join(left)[:1500]
+        vprnd._escalate(cfg, {**move, "text": f"the pre-steps of {scope} fail: {found}"})
+        return f"check failed: {found}"
+    return ""
+
+
 def draft(cfg: Config, move: moves.Move) -> str:
     """Handle a ``skeleton`` move: draft or revise, check, then the reviewer or the owner.
 
+    First the pre-steps whose document is missing or stale run (``skeletonsteps.pending``); with
+    ``auto`` false the draft waits for them instead, each run by hand, and a pre-step document
+    that still fails its check goes to the owner without a draft.
     With ``[skeleton] steps`` the draft writes the skeleton alone; once it passes its own check
     the steps run in their order (``later_steps``) and the whole check decides. With
     ``auto_steps`` false no step runs: an ops row names the step that waits and the reviewer
@@ -746,12 +794,8 @@ def draft(cfg: Config, move: moves.Move) -> str:
     who = move["task"]
     feedback = move["text"] if move["payload"].get("comments") else "none"
     try:
-        own = [KIND] if sk.steps else list(sk.documents)
-        files = skeletonsteps.prompt_files(cfg, KIND, PROMPT)
-        if move["payload"].get("fresh"):
-            to_history(cfg, scope)
-        elif skeletonsteps.stale(sk.doc(KIND, scope), skeletonsteps.fingerprint(cfg, files)):
-            to_history(cfg, scope, own, why="the skeleton prompt changed")
+        if stopped := _before_draft(cfg, move, scope, cards):
+            return stopped
         alone = not sk.steps  # the single run is checked with every document it writes
         if sk.doc(KIND, scope).is_file():  # a revision starts from the current check output
             now = check(cfg, scope, cards, documents=alone)[2]

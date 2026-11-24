@@ -1,9 +1,10 @@
-"""The steps after the skeleton draft: what each runs, what it checks, what the draft is told.
+"""The steps around the skeleton draft: what each runs, what it checks, what the draft is told.
 
 A step is ``[skeleton.step.<name>]`` (its name is its command): the one document it writes, its
 prompt (none: a machine step, ``MACHINE``), and the machine check of its document (``CHECKS``).
-``[skeleton] steps`` orders the steps the stage runs; with none configured one run writes every
-document, following the ``single_run_rules`` prompts.
+``[skeleton] steps`` orders the steps the stage runs after the draft; with none configured one
+run writes every document, following the ``single_run_rules`` prompts. ``[skeleton] pre_steps``
+run before the draft (``pending``): the draft never writes their documents.
 
 Every document a model run writes records the fingerprint of the prompt files it was written
 from in a first-line comment (``stamp``). A document whose recorded fingerprint differs from the
@@ -18,7 +19,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-from tools.orchestrator import engine, layout, reviewdocs, schemausage, skeleton
+from tools.orchestrator import engine, flowmerge, layout, reviewdocs, schemausage, skeleton
 from tools.orchestrator.config import Config
 
 LATER_STEPS = "rules_later_steps"  # what the skeleton run is told when later steps write the rest
@@ -54,6 +55,13 @@ def _reuse(
     return reviewdocs.reuse_problems(cfg, doc, rows)
 
 
+def _flow(
+    cfg: Config, scope: str, doc: Path, rows: Sequence[skeleton.Row], known: set[str]
+) -> list[str]:
+    del cfg, scope, rows  # the flows come from the functionalities, before any skeleton row
+    return flowmerge.problems(doc, known)
+
+
 def _schema_cells(cfg: Config, scope: str, rows: Sequence[skeleton.Row]) -> None:
     schemausage.write(cfg, scope, rows)
 
@@ -61,7 +69,12 @@ def _schema_cells(cfg: Config, scope: str, rows: Sequence[skeleton.Row]) -> None
 # the machine steps, by name: they write their document with no model call
 MACHINE: dict[str, Callable[[Config, str, Sequence[str]], None]] = {"schema-census": _census}
 # the machine checks of a document, by the name a step's ``check`` gives
-CHECKS: dict[str, Check] = {"schema": _schema, "library": _library, "reuse": _reuse}
+CHECKS: dict[str, Check] = {
+    "schema": _schema,
+    "library": _library,
+    "reuse": _reuse,
+    "flow": _flow,
+}
 # what the machine writes again after a model run of a step with this check (its own cells)
 AFTER: dict[str, Callable[[Config, str, Sequence[skeleton.Row]], None]] = {"schema": _schema_cells}
 
@@ -86,18 +99,40 @@ def problems(
 ) -> list[str]:
     """Return the problems of the documents the configured steps write (or of ``only`` steps).
 
-    Each check runs once, its problems prefixed with its document's file name.
+    The steps are the pre-steps, then the later steps. Each check runs once, its problems
+    prefixed with its document's file name.
     """
     sk = cfg.skeleton
     found: list[str] = []
     done: set[str] = set()
-    for name in only or sk.steps:
+    for name in only or (*sk.pre_steps, *sk.steps):
         step = sk.step[name]
         if not step.check or step.check in done:
             continue
         done.add(step.check)
         doc = sk.doc(step.document, scope)
         found += [f"{doc.name}: {p}" for p in CHECKS[step.check](cfg, scope, doc, rows, known)]
+    return found
+
+
+def draft_documents(cfg: Config) -> list[str]:
+    """Return the document kinds the skeleton draft writes.
+
+    With later steps the skeleton alone; else every kind but those of the pre-steps.
+    """
+    sk = cfg.skeleton
+    before = {sk.step[n].document for n in sk.pre_steps}
+    return [SKELETON] if sk.steps else [k for k in sk.documents if k not in before]
+
+
+def pending(cfg: Config, scope: str) -> list[str]:
+    """Return the pre-steps to run before the draft: their document is missing or stale."""
+    sk = cfg.skeleton
+    found: list[str] = []
+    for name in sk.pre_steps:
+        doc, files = sk.doc(sk.step[name].document, scope), prompt_files(cfg, name, "")
+        if not doc.is_file() or (files and stale(doc, fingerprint(cfg, files))):
+            found.append(name)
     return found
 
 
