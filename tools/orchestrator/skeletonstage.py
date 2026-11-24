@@ -365,8 +365,10 @@ def check(
 
     A problem is a document that is not written, a card with no function, an inconsistent row,
     or existing code that differs from its row (a planned file is not expected in the code yet).
-    With ``[skeleton] steps`` the rows must declare their Reads and Writes, and the documents of
-    the steps get their checks; ``documents=False`` checks the skeleton document alone.
+    With a flow-merge pre-step on, the skeleton follows its document
+    (``skeletonsteps.flow_problems``). With ``[skeleton] steps`` the rows must declare their
+    Reads and Writes, and the documents of the steps get their checks; ``documents=False``
+    checks the skeleton document alone.
     """
     sk = cfg.skeleton
     kinds = list(sk.documents) if documents else [KIND]
@@ -388,6 +390,7 @@ def check(
     problems += method_problems(
         cfg, sk.doc(KIND, scope), rows, evidence, skeletonsteps.flows(cfg, scope)
     )
+    problems += skeletonsteps.flow_problems(cfg, scope, rows)
     problems += skeleton.unexplained(rows, differs, built=False)
     if sk.steps:  # the separate steps read the stored items from the rows
         problems += skeleton.rw_problems(rows)

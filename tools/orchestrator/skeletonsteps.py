@@ -24,6 +24,7 @@ from tools.orchestrator.config import Config
 
 LATER_STEPS = "rules_later_steps"  # what the skeleton run is told when later steps write the rest
 SKELETON = "skeleton"  # the skeleton draft's own step name (and its document kind)
+FLOW = "flow"  # the check of the flow-merge document, which the skeleton follows
 _STAMP = re.compile(r"\A<!-- prompt-fingerprint: ([^>]*?) -->\n?")
 
 # a document's check: (config, scope, the document, the skeleton rows, the known card ids)
@@ -73,10 +74,10 @@ CHECKS: dict[str, Check] = {
     "schema": _schema,
     "library": _library,
     "reuse": _reuse,
-    "flow": _flow,
+    FLOW: _flow,
 }
 # what a check reports besides its problems, by check name: lines that refuse nothing
-NOTES: dict[str, Callable[[Path], list[str]]] = {"flow": flowmerge.cheapest_lines}
+NOTES: dict[str, Callable[[Path], list[str]]] = {FLOW: flowmerge.cheapest_lines}
 # what the machine writes again after a model run of a step with this check (its own cells)
 AFTER: dict[str, Callable[[Config, str, Sequence[skeleton.Row]], None]] = {"schema": _schema_cells}
 
@@ -139,6 +140,22 @@ def flows(cfg: Config, scope: str) -> set[str]:
     return set[str]().union(
         *(flowmerge.flow_ids(sk.doc(sk.step[n].document, scope)) for n in sk.pre_steps)
     )
+
+
+def flow_document(cfg: Config, scope: str) -> Path | None:
+    """Return the flow-merge document the skeleton follows (None: no flow-merge pre-step is on)."""
+    sk = cfg.skeleton
+    docs = (sk.doc(sk.step[n].document, scope) for n in sk.pre_steps if sk.step[n].check == FLOW)
+    return next(docs, None)
+
+
+def flow_problems(cfg: Config, scope: str, rows: Sequence[skeleton.Row]) -> list[str]:
+    """Return where the skeleton does not follow the flow-merge document (none: no such step)."""
+    doc = flow_document(cfg, scope)
+    if doc is None:
+        return []
+    found = flowmerge.skeleton_problems(doc, cfg.skeleton.doc(SKELETON, scope), rows)
+    return [f"{doc.name}: {p}" for p in found]
 
 
 def draft_documents(cfg: Config) -> list[str]:

@@ -13,12 +13,17 @@ lines, exactly one chosen ``yes``, whose config is not longer than the code of a
 replaces. Every merge and every option says why (owner 2026-11-24) and where it is used: the
 flows (Flow of the Flows table) that use it. The machine computes which option is the cheapest
 (lines of code + lines of config) and says so (``cheapest``); a dearer choice is not refused.
+
+The skeleton follows the document (owner 2026-11-24, ``skeleton_problems``): a skeleton row
+names the steps it implements at the start of its Note (``step <id>``); helpers and interface
+wrappers inherit them (``per_step``). Every step has a row, a design choice is not decided again,
+and a row implementing two steps is an extra merge the skeleton lists in ``EXTRA`` with its why.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from itertools import combinations
 from pathlib import Path
 from typing import NamedTuple
@@ -211,4 +216,100 @@ def cheapest_lines(doc: Path) -> list[str]:
         )
         for c in cheapest(doc)
         if c.chosen
+    ]
+
+
+# --------------------------------------------------- the skeleton follows the flow-merge document
+# A skeleton row names the flow-merge steps it implements at the start of its Note: ``step S1``,
+# or ``step S1, S2`` for an extra merge, which the skeleton lists in ``EXTRA`` with its why.
+STEP = re.compile(r"\Astep\s+([\w.:-]+(?:\s*,\s*[\w.:-]+)*)", re.IGNORECASE)
+EXTRA = ("Steps", "Merged into row", "Why")
+
+
+def row_steps(row: skeleton.Row) -> list[str]:
+    """Return the flow-merge steps a skeleton row's Note says it implements (none: a helper)."""
+    found = STEP.match(row.note)
+    return [s.rstrip(".:") for s in _ids(found[1])] if found else []
+
+
+def steps(doc: Path) -> dict[str, list[str]]:
+    """Return each step of the Flows table of ``doc``, in order, with the flows that reach it."""
+    found: dict[str, list[str]] = {}
+    for cells in skeleton.table(doc, FLOWS) if doc.is_file() else ():
+        flow, step = [*cells, ""][:2]
+        found.setdefault(step, [])
+        found[step] += [] if flow in found[step] else [flow]
+    return found
+
+
+def per_step(doc: Path, rows: Sequence[skeleton.Row]) -> dict[str, list[str]]:
+    """Return each step of ``doc`` with the skeleton rows that implement it, by label.
+
+    A row with no step of its own inherits those of the core row its Note calls and of the rows
+    that call it (Used by), transitively (``skeleton.inherited``).
+    """
+    ids = {r.id for r in rows if r.id}
+
+    def linked(row: skeleton.Row) -> list[str]:
+        core = skeleton.core_row(row, ids)
+        return [*row.used_by, *([core] if core else [])]
+
+    held = skeleton.inherited(rows, [row_steps(r) for r in rows], linked)
+    return {
+        s: [r.id or r.label for r, mine in zip(rows, held, strict=True) if s in mine]
+        for s in steps(doc)
+    }
+
+
+def _picked(doc: Path) -> dict[str, str]:
+    """Return each design choice of ``doc`` with its one chosen option (none: not exactly one)."""
+    found: dict[str, str] = {}
+    for name, options in _choices(doc).items():
+        chosen = [o[1] for o in options if o[_CHOSEN].casefold() == "yes"]
+        found.update({name: chosen[0]} if len(chosen) == 1 else {})
+    return found
+
+
+def skeleton_problems(doc: Path, skeleton_doc: Path, rows: Sequence[skeleton.Row]) -> list[str]:
+    """Return where the skeleton does not follow the flow-merge document ``doc`` (none: it does).
+
+    A row names a step that is not in the Flows table; a step has no row; one row implements
+    two steps that ``EXTRA`` of the skeleton does not list for it with a why; a design choice
+    of the skeleton chooses another option than the same choice of ``doc``.
+    """
+    known = steps(doc)
+    if not known:
+        return []
+    listed = [
+        (set(_ids(c[0])), c[1])
+        for c in skeleton.table(skeleton_doc, EXTRA)
+        if [*c, "", "", ""][2] not in _NONE
+    ]
+    found: list[str] = []
+    for r in rows:
+        mine = row_steps(r)
+        found += [
+            f"{r.label}: step {s} is not a step of the flow-merge Flows table"
+            for s in mine
+            if s not in known
+        ]
+        found += [
+            f"{r.label}: implements steps {a} and {b}, a merge the flow-merge document does not "
+            f"make: list it in | {' | '.join(EXTRA)} |"
+            for a, b in combinations(dict.fromkeys(s for s in mine if s in known), 2)
+            if not any({a, b} <= named and into == r.id for named, into in listed)
+        ]
+    done = {s for r in rows for s in row_steps(r)}
+    found += [
+        f"flow-merge step {s} (flows {', '.join(flows)}) is implemented by no row "
+        f"(a Note starting step {s})"
+        for s, flows in known.items()
+        if s not in done
+    ]
+    theirs = _picked(doc)
+    return found + [
+        f"design choice {name}: the skeleton chooses {pick}, the flow-merge document chose "
+        f"{theirs[name]}"
+        for name, pick in _picked(skeleton_doc).items()
+        if name in theirs and pick.casefold() != theirs[name].casefold()
     ]

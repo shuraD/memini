@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -278,25 +278,38 @@ def _row_problems(rows: Sequence[Row]) -> list[str]:
     return found
 
 
+def inherited(
+    rows: Sequence[Row],
+    own: Sequence[Collection[str]],
+    links: Callable[[Row], Iterable[str]],
+) -> list[set[str]]:
+    """Return, per row, its ``own`` items, else those of the rows ``links`` names (row ids).
+
+    A row with none of its own inherits them transitively, through linked rows that have none
+    either; the rows are read in order with ``own`` (``served``: cards through Used by).
+    """
+    by_id = {r.id: (r, set(o)) for r, o in zip(rows, own, strict=True) if r.id}
+    found: list[set[str]] = []
+    for r, mine in zip(rows, own, strict=True):
+        items, todo, seen = set(mine), [] if mine else list(links(r)), {r.id}
+        while todo:
+            linked = by_id.get(todo.pop())
+            if linked is None or linked[0].id in seen:
+                continue
+            seen.add(linked[0].id)
+            items |= linked[1]
+            todo += [] if linked[1] else list(links(linked[0]))
+        found.append(items)
+    return found
+
+
 def served(rows: Sequence[Row]) -> list[set[str]]:
     """Return, per row, the cards it serves: its own, else those of its callers (Used by).
 
     A row with Cards ``-`` inherits the cards of the rows that call it, transitively through
     callers that have no card of their own either (owner 2026-11-24).
     """
-    by_id = {r.id: r for r in rows if r.id}
-    found: list[set[str]] = []
-    for r in rows:
-        cards, todo, seen = set(r.cards), [] if r.cards else list(r.used_by), {r.id}
-        while todo:
-            caller = by_id.get(todo.pop())
-            if caller is None or caller.id in seen:
-                continue
-            seen.add(caller.id)
-            cards |= set(caller.cards)
-            todo += [] if caller.cards else list(caller.used_by)
-        found.append(cards)
-    return found
+    return inherited(rows, [r.cards for r in rows], lambda r: r.used_by)
 
 
 def check(

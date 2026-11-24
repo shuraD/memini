@@ -298,6 +298,9 @@ reference_verdicts = { "ADD-READER" = "KEEP", "REMOVE" = "PROPOSE REMOVE" }
 "Reuse past merges" = "rows of the reuse review's Old functions table"
 "Design choices" = "design choices (Choice of a design choices table) of the documents"
 "Design choices not the cheapest" = "design choices whose chosen option has more lines of code + lines of config than another option (computed by the machine; not refused)"
+"Flow steps" = "distinct steps (Step of the Flows table) of the flow-merge document the skeleton follows"
+"Flow steps implemented" = "flow-merge steps a skeleton row names at the start of its Note (step <id>); inherited steps not counted"
+"Skeleton extra merges" = "rows of the skeleton's extra merges table (| Steps | Merged into row | Why |): flow-merge steps one row implements beyond the flow-merge's own merges"
 "Step" = "step {value}: done (its document written, its check passed when it last ran) or not, and the problems its check finds now"
 
 # A step before or after the skeleton draft; its name is its command. document: the one document it writes;

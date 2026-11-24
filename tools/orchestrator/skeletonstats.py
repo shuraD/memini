@@ -17,7 +17,8 @@ With ``--compare`` a fourth compares by functionality: the rows per card in both
 with no card counting for the cards it inherits through Used by (``skeleton.served``). The old
 code's functions per card are not counted: no table of the documents gives them. A last table
 lists every design choice of the documents: its chosen option and the cheapest one, by lines of
-code + lines of config, computed by the machine (``flowmerge.cheapest``).
+code + lines of config, computed by the machine (``flowmerge.cheapest``). With a flow-merge
+pre-step on, the flow steps are counted and a table lists the skeleton rows per flow step.
 What each number means comes from ``[skeleton.stats]``.
 """
 
@@ -29,7 +30,14 @@ from collections.abc import Callable, Mapping, Sequence
 from functools import partial
 from pathlib import Path
 
-from tools.orchestrator import flowmerge, inventory, reviewdocs, schemausage, skeleton
+from tools.orchestrator import (
+    flowmerge,
+    inventory,
+    reviewdocs,
+    schemausage,
+    skeleton,
+    skeletonsteps,
+)
 from tools.orchestrator.config import Config
 
 HEADER = ("Name", "Pipeline", "Baseline", "What the number means")
@@ -387,6 +395,32 @@ def design_table(docs: Sequence[Path]) -> tuple[list[str], Counts]:
     }
 
 
+STEP_HEADER = ("Step", "Rows")
+
+
+def step_table(doc: Path, skeleton_doc: Path) -> tuple[list[str], Counts]:
+    """Return the functions per flow step table's lines and its counts (none: no flow step).
+
+    ``doc`` is the flow-merge document, ``skeleton_doc`` the skeleton that follows it: one row
+    per step with the skeleton rows that implement it, inherited ones too (``flowmerge.per_step``).
+    """
+    if not doc.is_file() or not skeleton_doc.is_file():
+        return [], {}
+    rows, _ = skeleton.read(skeleton_doc)
+    per = flowmerge.per_step(doc, rows)
+    if not per:
+        return [], {}
+    named = {s for r in rows for s in flowmerge.row_steps(r)}
+    lines = ["", "## Functions per flow step", "", "| " + " | ".join(STEP_HEADER) + " |"]
+    lines.append("|" + "---|" * len(STEP_HEADER))
+    lines += [f"| {s} | {', '.join(ids) or '-'} |" for s, ids in per.items()]
+    return lines, {
+        "Flow steps": len(per),
+        "Flow steps implemented": len(named & per.keys()),
+        "Skeleton extra merges": len(skeleton.table(skeleton_doc, flowmerge.EXTRA)),
+    }
+
+
 # the document kinds counted after the skeleton, and how ([skeleton] documents)
 COUNTERS: dict[str, Callable[[Path], Counts]] = {
     "schema": _schema,
@@ -410,6 +444,9 @@ def counts(cfg: Config, folder: Path, scope: str, verdict: re.Pattern[str]) -> C
         doc = folder / sk.doc(kind, scope).name if kind in sk.documents else None
         if doc is not None and doc.is_file():
             found |= count(doc)
+    flow = skeletonsteps.flow_document(cfg, scope)
+    if flow is not None:
+        found |= step_table(folder / flow.name, folder / sk.doc("skeleton", scope).name)[1]
     return found | design_table([folder / sk.doc(k, scope).name for k in sk.documents])[1]
 
 
@@ -459,6 +496,8 @@ def write(
     lines += lost_readers(cfg, scope)
     lines += per_card
     lines += design_table([sk.doc(k, scope) for k in sk.documents])[0]
+    flow = skeletonsteps.flow_document(cfg, scope)
+    lines += step_table(flow, doc)[0] if flow is not None else []
     out = sk.dir / sk.stats_document.format(scope=scope)
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return out
