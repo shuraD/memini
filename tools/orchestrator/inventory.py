@@ -213,29 +213,39 @@ def _error(exc: Exception) -> str:
     return f"{type(exc).__name__}: {' '.join(str(exc).split())}"[:300]
 
 
-def _ask(store: Store, local: Iterable[str], env: Mapping[str, str]) -> dict[str, Any]:
-    """Return one store's query results, or why it was not asked or not reached."""
+def _open(store: Store, local: Iterable[str], env: Mapping[str, str]) -> tuple[Any, dict[str, Any]]:
+    """Return a connection to a store and ``{}``, or None and why it was not asked or reached."""
     uri = env.get(store.uri_env, "")
     if not uri:
-        return {"state": "skipped", "error": f"{store.uri_env} is not set"}
+        return None, {"state": "skipped", "error": f"{store.uri_env} is not set"}
     host = urlsplit(uri).hostname or ""
     if not host:
-        return {"state": "refused", "error": f"{store.uri_env} names no host (<scheme>://<host>)"}
+        return None, {
+            "state": "refused",
+            "error": f"{store.uri_env} names no host (<scheme>://<host>)",
+        }
     if host not in local:
-        return {"state": "refused", "error": f"host {host!r} is not a local host"}
+        return None, {"state": "refused", "error": f"host {host!r} is not a local host"}
     auth = (
         (env.get(store.user_env, ""), env.get(store.password_env, "")) if store.user_env else None
     )
-    results: dict[str, list[Any]] = {}
-    errors: dict[str, str] = {}
     try:
         module, _, attr = store.connect.partition(":")
         connect: Any = importlib.import_module(module)
         for part in attr.split("."):
             connect = getattr(connect, part)
-        conn = connect(uri, auth=auth, **store.options)
+        return connect(uri, auth=auth, **store.options), {}
     except Exception as exc:  # any driver error: the store is recorded, the command goes on
-        return {"state": "unreachable", "error": _error(exc)}
+        return None, {"state": "unreachable", "error": _error(exc)}
+
+
+def _ask(store: Store, local: Iterable[str], env: Mapping[str, str]) -> dict[str, Any]:
+    """Return one store's query results, or why it was not asked or not reached."""
+    conn, why = _open(store, local, env)
+    if conn is None:
+        return why
+    results: dict[str, list[Any]] = {}
+    errors: dict[str, str] = {}
     try:
         for query in store.queries:
             try:
@@ -618,3 +628,52 @@ def _command(node: ast.AST, how: Interface, keywords: Sequence[str]) -> str | No
             given = _named(dec, keywords) if isinstance(dec, ast.Call) else None
             return given or node.name.replace("_", "-")
     return None
+
+
+# ------------------------------------------------------------------ query plans
+Operator = tuple[str, str]  # a plan operator: its type, its details
+
+
+def _flatten(plan: Any, out: list[Operator]) -> list[Operator]:
+    """Return the operators of a plan tree (a dict: operatorType, args, children), in order."""
+    if isinstance(plan, Mapping):
+        args = plan.get("args") or {}
+        out.append(
+            (str(plan.get("operatorType", "")), str(args.get("Details", args.get("details", ""))))
+        )
+        for child in plan.get("children") or ():
+            _flatten(child, out)
+    return out
+
+
+def explain(
+    cfg: Config, env: Mapping[str, str], texts: Sequence[str]
+) -> tuple[dict[str, list[Operator] | str], str]:
+    """Return the plan of each query text of the store that has an ``explain`` prefix.
+
+    Per text: its operators, or the store's error line (the text does not parse). The second
+    value is why no plan was asked ("": the store answered; else a note: no store, not reachable).
+    """
+    store = next((s for s in cfg.inventory.stores if s.explain), None)
+    if store is None:
+        return {}, "no data store has an explain prefix: the query plans were not checked"
+    conn, why = _open(store, cfg.inventory.local_hosts, store_env(cfg, env))
+    if conn is None:
+        return (
+            {},
+            f"store {store.name} {why['state']} ({why['error']}): the query plans were not checked",
+        )
+    plans: dict[str, list[Operator] | str] = {}
+    try:
+        for text in texts:
+            try:
+                res = getattr(conn, store.run)(store.explain + text)
+                summary = res[1] if isinstance(res, tuple) and len(res) > 1 else res
+                plans[text] = _flatten(getattr(summary, store.plan, None), [])
+            except Exception as exc:  # the store refused this one text
+                plans[text] = _error(exc)
+    finally:
+        close = getattr(conn, "close", None)
+        if callable(close):
+            close()
+    return plans, ""

@@ -22,6 +22,7 @@ from pathlib import Path
 from tools.orchestrator import (
     engine,
     flowmerge,
+    inventory,
     layout,
     reviewdocs,
     schemadesign,
@@ -54,7 +55,29 @@ def _design(
     cfg: Config, scope: str, doc: Path, rows: Sequence[skeleton.Row], known: set[str]
 ) -> list[str]:
     del known
-    return schemadesign.problems(doc, rows, flow_document(cfg, scope))
+    found = schemadesign.problems(doc, rows, flow_document(cfg, scope))
+    if not doc.is_file() or not schemadesign.is_design(doc):
+        return found
+    found += schemadesign.modeling_problems(doc)
+    inv = inventory.load(cfg)
+    if inv is not None:
+        found += schemadesign.citation_problems(inv, doc)
+    plans, _ = inventory.explain(cfg, os.environ, [q.text for q in schemadesign.queries(doc)])
+    store = next((s for s in cfg.inventory.stores if s.explain), None)
+    if store is not None and plans:
+        found += schemadesign.plan_problems(
+            doc, plans, store.scan_operators, store.product_operators
+        )
+    return found
+
+
+def _design_notes(cfg: Config, scope: str, doc: Path) -> list[str]:
+    """Return why the store's query plans were not checked (nothing: they were)."""
+    del scope
+    if not schemadesign.is_design(doc):
+        return []
+    _, why = inventory.explain(cfg, os.environ, [])
+    return [why] if why else []
 
 
 def _library(
@@ -98,7 +121,10 @@ CHECKS: dict[str, Check] = {
     FLOW: _flow,
 }
 # what a check reports besides its problems, by check name: lines that refuse nothing
-NOTES: dict[str, Callable[[Path], list[str]]] = {FLOW: flowmerge.cheapest_lines}
+NOTES: dict[str, Callable[[Config, str, Path], list[str]]] = {
+    FLOW: lambda cfg, scope, doc: flowmerge.cheapest_lines(doc),
+    "schema-design": _design_notes,
+}
 # what the machine writes again after a model run of a step with this check (its own cells)
 AFTER: dict[str, Callable[[Config, str, Sequence[skeleton.Row]], None]] = {"schema": _schema_cells}
 
@@ -151,7 +177,7 @@ def notes(cfg: Config, scope: str, only: Sequence[str]) -> list[str]:
         f"{doc.name}: {line}"
         for check, doc in docs.items()
         if doc.is_file()
-        for line in NOTES[check](doc)
+        for line in NOTES[check](cfg, scope, doc)
     ]
 
 

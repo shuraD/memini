@@ -13,17 +13,24 @@ schema from them, in this order (each table is found by its header, ``skeleton.t
 3. ``| Owner | Property | Written by | Read by | Index | Verdict |``: a node or relationship
    property, the query ids that write and read it, ``yes: <kind>: <why>`` or ``no: <why>``,
    and the verdict: no reader PROPOSE REMOVE, a reader but no writer ADD WRITE, else KEEP.
+4. ``| Item | Modeled as | Alternatives considered | Why this one (the queries that need it) |
+   Cost space | Cost speed |``: one row per node label and per relationship type of table 2,
+   with how it is modeled (node, relationship, property, label), the alternatives and the cost.
+
+``plan_problems`` checks the queries against the plans the store gives for them (a separate
+function: the document check works without a store), ``citation_problems`` the inventory names
+a Description cites.
 """
 
 from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from tools.orchestrator import flowmerge, skeleton
+from tools.orchestrator import flowmerge, inventory, skeleton
 
 QUERY = (
     "Id",
@@ -39,6 +46,15 @@ QUERY = (
 NODE = ("Node", "Description", "Queries")
 RELATIONSHIP = ("Relationship", "From -> To", "Description", "Queries")
 PROPERTY = ("Owner", "Property", "Written by", "Read by", "Index", "Verdict")
+MODELING = (
+    "Item",
+    "Modeled as",
+    "Alternatives considered",
+    "Why this one (the queries that need it)",
+    "Cost space",
+    "Cost speed",
+)
+FORMS = ("node", "relationship", "property", "label")
 READ = "read"
 KINDS = (READ, "add", "update", "delete")
 KEEP, REMOVE, ADD_WRITE = "KEEP", "PROPOSE REMOVE", "ADD WRITE"
@@ -149,21 +165,35 @@ def _query_problems(
     return found
 
 
-def _coverage(
-    qs: Sequence[Query], rows: Sequence[skeleton.Row], by_row: dict[str, set[str]]
-) -> list[str]:
-    """Return the top callers whose flow reads or writes the store but sends no query."""
-    touching = {r.id or r.label for r in rows if r.reads or r.writes}
-    store_flows = set[str]().union(*(by_row.get(t, set()) for t in touching))
+def _chain(row: skeleton.Row, rows: Sequence[skeleton.Row]) -> list[skeleton.Row]:
+    """Return ``row`` and the rows it calls, transitively (Used by links, core row, top caller)."""
+    ids = {r.id for r in rows if r.id}
+    found: dict[int, skeleton.Row] = {}
+    todo = [row]
+    while todo:
+        r = todo.pop()
+        if id(r) in found:
+            continue
+        found[id(r)] = r
+        core = skeleton.core_row(r, ids)
+        todo += [
+            c
+            for c in rows
+            if (r.id and r.id in c.used_by)
+            or (c.id and c.id == core)
+            or (r.top and r.target in c.callers)
+        ]
+    return list(found.values())
+
+
+def _coverage(qs: Sequence[Query], rows: Sequence[skeleton.Row]) -> list[str]:
+    """Return the top callers whose own call chain reads or writes the store but send no query."""
     sent = {r for q in qs for r in q.rows}
     return [
-        f"top caller {r.id} reads or writes the store (its flow does) but no query names it "
-        "in a Top caller cell"
+        f"top caller {r.id} reads or writes the store (its call chain does) but no query names "
+        "it in a Top caller cell"
         for r in rows
-        if r.id
-        and r.top
-        and r.id not in sent
-        and ((r.id in touching) or (by_row.get(r.id, set()) & store_flows))
+        if r.id and r.top and r.id not in sent and any(c.reads or c.writes for c in _chain(r, rows))
     ]
 
 
@@ -251,6 +281,98 @@ def _index_problems(where: str, index: str) -> list[str]:
     return []
 
 
+def _cited(cell: str, prefixes: set[str]) -> list[str]:
+    """Return the query ids (``<prefix><number>``) a cell names."""
+    if not prefixes:
+        return []
+    pattern = "|".join(re.escape(p) for p in sorted(prefixes))
+    return re.findall(rf"(?<![\w])(?:{pattern})\d+(?![\w])", cell)
+
+
+def modeling_problems(doc: Path) -> list[str]:
+    """Return where the modeling decisions table does not justify every node and relationship."""
+    qs = queries(doc)
+    table = _table(doc, MODELING)
+    items = [c[0] for c in (*_table(doc, NODE), *_table(doc, RELATIONSHIP)) if c[0].strip()]
+    found: list[str] = [] if table else [f"no rows in the {MODELING[0]} / {MODELING[1]} table"]
+    given = Counter(c[0].strip().strip("`") for c in table)
+    found += [f"modeling: {i} has no row in the modeling table" for i in items if i not in given]
+    found += [f"modeling: {i} has {n} rows" for i, n in given.items() if n > 1]
+    found += [
+        f"modeling: {i} is neither a node nor a relationship" for i in given if i not in items
+    ]
+    ids = {q.id for q in qs}
+    prefixes = {m[0] for i in ids if (m := re.match(r"[A-Za-z]+", i))}
+    for cells in table:
+        where = f"modeling {cells[0].strip()}"
+        found += [
+            f"{where}: {h} is empty"
+            for h, c in zip(MODELING, cells, strict=True)
+            if c.strip(" `") in _NONE
+        ]
+        if cells[1].strip(" `").casefold() not in FORMS:
+            found.append(f"{where}: Modeled as {cells[1]!r} is not one of {', '.join(FORMS)}")
+        cited = _cited(" ".join(cells[2:4]), prefixes)
+        found += [
+            f"{where}: {q} is not a query id of the query table"
+            for q in dict.fromkeys(cited)
+            if q not in ids
+        ]
+        if not any(q in ids for q in _cited(cells[3], prefixes)):
+            found.append(f"{where}: Why this one names no query id of the query table")
+    return found
+
+
+def citation_problems(inv: Mapping[str, object], doc: Path) -> list[str]:
+    """Return the inventory names the queries' Description cells cite that the inventory lacks."""
+    return [
+        f"query {q.id}: cites {c}, which is not in the inventory"
+        for q in queries(doc)
+        for c in inventory.missing_citations(inv, q.cells[6])
+    ]
+
+
+def plan_problems(
+    doc: Path,
+    plans: Mapping[str, Sequence[inventory.Operator] | str],
+    scans: Collection[str],
+    products: Collection[str],
+) -> list[str]:
+    """Return where the store's plans of the queries break the rules (none: they pass).
+
+    ``plans`` maps a query text to its operators (type, details) or to the store's error line
+    (the text does not parse). A plan with a product operator is refused; so is a scan operator
+    (``scans``) over a label (all nodes when its details give none) with an indexed property the
+    query names: the Properties table marks it ``Index: yes``.
+    """
+    indexed = [
+        (c[0].strip(), c[1].strip())
+        for c in _table(doc, PROPERTY)
+        if c[4].strip().casefold().startswith("yes")
+    ]
+    found: list[str] = []
+    for q in queries(doc):
+        plan = plans.get(q.text)
+        if plan is None:
+            continue
+        where = f"query {q.id}"
+        if isinstance(plan, str):
+            found.append(f"{where}: the store does not parse it: {plan}")
+            continue
+        for kind, details in plan:
+            op = kind.split("@")[0]
+            if op in products:
+                found.append(f"{where}: its plan has a {op} (a join with no shared key)")
+            elif op in scans:
+                labels = re.findall(r":\s*`?(\w+)", details)
+                found += [
+                    f"{where}: its plan scans {op} {details!r}, but {o}.{p} has an index"
+                    for o, p in indexed
+                    if (o in labels if labels else _named(q.text, o)) and _named(q.text, p)
+                ]
+    return found
+
+
 def problems(doc: Path, rows: Sequence[skeleton.Row], flow_doc: Path | None) -> list[str]:
     """Return where the schema design document ``doc`` breaks its rules (none: it passes).
 
@@ -267,7 +389,7 @@ def problems(doc: Path, rows: Sequence[skeleton.Row], flow_doc: Path | None) -> 
     by_row = _flows_by_row(flow_doc, rows) if flow_doc else {}
     flows = flowmerge.flow_ids(flow_doc) if flow_doc else None
     found = _query_problems(qs, flows, by_row, {r.id for r in rows if r.id})
-    found += _coverage(qs, rows, by_row)
+    found += _coverage(qs, rows)
     return found + _schema_problems(doc, qs)
 
 

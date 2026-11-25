@@ -169,6 +169,10 @@ class Store:
     password_env: str = ""
     options: Mapping[str, Any] = dataclasses.field(default_factory=dict)  # keywords of connect
     census: tuple[str, ...] = ()  # read-only queries returning rows of kind, name, property
+    explain: str = ""  # the text put before a query to get its plan without running it
+    plan: str = "plan"  # the attribute of the run's second result (the summary) holding the plan
+    scan_operators: tuple[str, ...] = ()  # plan operators that read every node of a label or all
+    product_operators: tuple[str, ...] = ()  # plan operators that join without a shared key
 
 
 @dataclass(frozen=True)
@@ -627,6 +631,10 @@ def _inventory(repo: Path, raw: Mapping[str, Any]) -> Inventory:
                 password_env=str(st.get("password_env", "")),
                 options=dict(st.get("options", {})),
                 census=_strs(st, "census"),
+                explain=str(st.get("explain", "")),
+                plan=str(st.get("plan", "plan")),
+                scan_operators=_strs(st, "scan_operators"),
+                product_operators=_strs(st, "product_operators"),
             )
         )
     notes = raw.get("notes_file")

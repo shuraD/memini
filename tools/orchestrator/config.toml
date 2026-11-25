@@ -444,6 +444,11 @@ queries = [
   "SHOW CONSTRAINTS YIELD *",
   "CALL dbms.components()",
 ]
+# a plan is asked with this prefix (no run); the plan is the summary's attribute `plan`; the
+# operators that read a whole label or all nodes, and the ones that join with no shared key
+explain = "EXPLAIN "
+scan_operators = ["NodeByLabelScan", "AllNodesScan"]
+product_operators = ["CartesianProduct"]
 # the live census of the stored items, read-only: rows of kind (node or relationship), name, property
 census = [
   "CALL db.schema.nodeTypeProperties() YIELD nodeLabels, propertyName UNWIND nodeLabels AS name RETURN 'node' AS kind, name, propertyName AS property",

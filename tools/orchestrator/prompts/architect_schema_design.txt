@@ -9,6 +9,7 @@ Inputs (read only; you change none of them)
 - The flow-merge documents; their Flows table gives the flow ids, steps and what each reads and writes; they were settled before the skeleton: follow them, never decide them again: $pre_documents
 - The Version file (which card line is built in which version): $version_file
 - The cards, one folder per squad: $cards_dir
+- The capability inventory, its summary first: $inventory_summary (one block per package and data store, and the notes file). The data store's procedures, functions, indexes and constraints with signatures are in: $inventory (large: search it, do not read it whole)
 - The old code, an optional last cross-check only, never a source of the tables: $old_code
 
 Output (the ONLY file you may change): $doc
@@ -29,12 +30,21 @@ Write these parts in this order. Every table has its header exactly as shown; a 
 - Top caller: the skeleton row id(s) of the top caller(s) that send the query (`<row id>[, <row id>]`); each is a skeleton row, and What flow is one of that row's flows.
 - Description: what the query does and why the top caller needs it.
 - Complexity for space and for speed: Big-O in plain terms with what n stands for (rows touched, index used or not). For a read, check the CRUD: if no query writes the data it reads, add that write as a query of its own with its own complexity (a read with no writer is a design gap, never leave it).
-- Every top caller whose flow reads or writes the store has at least one query.
+- Every top caller whose own call chain (the skeleton rows it calls, through Note "calls <row>" and Used by) reads or writes the store has at least one query; a top caller whose chain never touches the store has none.
+- Each query is the optimal one for what it does: it uses the store's built-in capability when one does the work (a vector index search, full-text search, a graph-algorithm or utility procedure, MERGE on a constrained key, UNWIND batching of many rows in one query). The Description cites the inventory entry it relies on as `<store>:<name>` (e.g. a procedure or index name found in the inventory), or says "none found: <what you searched in the inventory>". Cite only names the inventory lists.
+- Avoid: a pattern that scans a label with no index on the property it filters; a cartesian product (two unconnected MATCH patterns); a variable-length path with no upper bound. Complexity for speed says which index or procedure it relies on.
 
 2. The nodes and the relationships, derived ONLY from the queries (every label and relationship type a query names is a row; a row no query names is refused):
 | Node | Description | Queries |
 | Relationship | From -> To | Description | Queries |
 Queries lists the query ids that use it.
+
+2b. The modeling decisions, right after those two tables: one row per node label and per relationship type of part 2 (a row for each, no more):
+| Item | Modeled as | Alternatives considered | Why this one (the queries that need it) | Cost space | Cost speed |
+- Modeled as: one of node, relationship, property, label.
+- Alternatives considered: at least one real alternative (a node versus a property on the items that would point to it; a relationship versus a property holding an id; a label versus a property value), with the query ids it would change.
+- Why this one: the query ids that need it; the chosen form is the cheaper one for those queries, or the cell says why it is not. Cost space and Cost speed compare the chosen form with the alternative (what n stands for).
+- Rules: make it a node only when it has its own properties that queries read, is shared by many items, or is traversed by a query; otherwise it is a property. Make it a relationship when queries traverse it; a property when queries only filter on it.
 
 3. The properties of each node and relationship:
 | Owner | Property | Written by | Read by | Index | Verdict |
