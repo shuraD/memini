@@ -52,7 +52,9 @@ size: <estimated lines and hours>
    - top_caller is copied exactly as shown above (the task's `Top caller:` part, or none).
    - skeleton is copied exactly as shown above (the task's `Skeleton:` part, or none). When it
      is not none, the task creates the stubs of that skeleton document (it is among the sources):
-     paths may cross modules, and interface lists every signature of the document.
+     paths may cross modules and list top-level files, and interface lists every signature
+     of the document. This task is one slice by design: keep the whole document (every row,
+     every file, the 150-line rule does not apply) and never leave a file for a later slice.
    - Everything a test checks must be stated in interface or acceptance.
    - Every card line the task text names (an id like A14) needs two lines in the acceptance
      list: `- A14: Given ..., Then ...` (the criteria) and `- A14 done: <the observable end

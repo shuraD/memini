@@ -200,7 +200,9 @@ def check(
     # a spec with a top caller is one path through every layer: its paths may cross modules;
     # so may the one that creates the stubs of a skeleton
     crosses = spec.top_caller or spec.skeleton
-    if paths and (None in units or (len(units) != 1 and not crosses)):
+    if spec.skeleton:  # a skeleton also has top-level files (e.g. ``src/<pkg>/cli.py``): no module
+        units.discard(None)
+    if paths and (None in units or (len(units) > 1 and not crosses)):
         problems.append(
             "paths must lie inside one module under "
             + ", ".join(cfg.module_roots)
