@@ -186,3 +186,51 @@ def test_a_why_citing_an_unknown_query_id_is_refused(tmp_path: Path) -> None:
     """Rule: a query id cited in Why is a query of the query table."""
     found = _model(tmp_path, ENT.replace("Q1 and Q2", "Q9") + LINK)
     assert _has(found, "modeling Entity", "Q9", "not a query id")
+
+
+# ------------------------------------------------------------------ live index
+SCAN_PLAN = {Q2_TEXT: [("NodeByLabelScan", "e:Entity")]}
+
+
+def _live(tmp_path: Path, live: set[tuple[str, str]] | None) -> list[str]:
+    doc = tmp_path / "SCHEMA.md"
+    doc.write_text(doc_text(prop=IDX))
+    return schemadesign.plan_problems(doc, SCAN_PLAN, SCANS, PRODUCTS, live)
+
+
+def test_a_scan_on_a_designed_index_absent_from_the_live_set_is_no_problem(tmp_path: Path) -> None:
+    """Rule: a label scan on a designed index the live store lacks is not a problem (the index
+    cannot be used yet); with the index live the same scan is a problem."""
+    assert _live(tmp_path, set()) == []
+    assert _live(tmp_path, {("Other", "name")}) == []
+    assert _has(_live(tmp_path, {("Entity", "name")}), "Entity.name")
+
+
+def test_a_scan_on_an_index_present_in_the_live_set_is_a_problem(tmp_path: Path) -> None:
+    """Rule: a label scan over a property whose index exists live is refused; the index seek
+    passes."""
+    found = _live(tmp_path, {("Entity", "name"), ("Chunk", "id")})
+    assert _has(found, "query Q2", "NodeByLabelScan", "Entity.name")
+    seek = {Q2_TEXT: [("NodeIndexSeek", "RANGE INDEX e:Entity(name)")]}
+    doc = tmp_path / "SCHEMA.md"
+    assert schemadesign.plan_problems(doc, seek, SCANS, PRODUCTS, {("Entity", "name")}) == []
+
+
+def test_a_live_set_of_none_keeps_the_old_refusal(tmp_path: Path) -> None:
+    """Rule: live None (indexes unknown) counts every designed index, as before; omitting the
+    argument is the same."""
+    assert _has(_live(tmp_path, None), "query Q2", "Entity.name")
+    doc = tmp_path / "SCHEMA.md"
+    assert _has(schemadesign.plan_problems(doc, SCAN_PLAN, SCANS, PRODUCTS), "Entity.name")
+
+
+def test_missing_indexes_lists_exactly_the_designed_ones_not_live(tmp_path: Path) -> None:
+    """Rule: missing_indexes names each designed index absent from the live set, and none that
+    is live or not designed."""
+    doc = tmp_path / "SCHEMA.md"
+    doc.write_text(doc_text(prop=IDX))
+    gone = schemadesign.missing_indexes(doc, {("Other", "x")})
+    assert len(gone) == 1 and "Entity.name" in gone[0]
+    assert schemadesign.missing_indexes(doc, {("Entity", "name"), ("Other", "x")}) == []
+    doc.write_text(doc_text(prop=NOIDX))
+    assert schemadesign.missing_indexes(doc, set()) == []
