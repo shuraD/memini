@@ -71,9 +71,17 @@ def auto(cfg: Config, move: moves.Move) -> bool:
     return cfg.skeleton.auto_steps if steps is None else steps == "all"
 
 
+def _asked(cfg: Config, who: str, *, drop: Sequence[str] = (moves.CANCELLED,)) -> list[moves.Move]:
+    """Return the skeleton moves of ``who`` that still count, oldest first.
+
+    A withdrawn (cancelled) move never happened for the flow; ``drop`` names the statuses to skip.
+    """
+    return [m for m in moves.for_task(cfg, who, KIND) if m["status"] not in drop]
+
+
 def scope_cards(cfg: Config, scope: str) -> list[str]:
     """Return the explicit card list the scope was drafted with ([]: its Version section)."""
-    asked = moves.for_task(cfg, task(scope), KIND)
+    asked = _asked(cfg, task(scope))
     return list(asked[0]["payload"].get("cards", [])) if asked else []
 
 
@@ -757,7 +765,7 @@ def run_steps(cfg: Config, scope: str, cards: Sequence[str], names: Sequence[str
 
 def _rounds(cfg: Config, who: str) -> int:
     """Return the automatic skeleton rounds since a person last spoke (reviewer and author)."""
-    asked = moves.for_task(cfg, who, KIND)
+    asked = _asked(cfg, who)
     sk = cfg.skeleton
     last_person = max(
         (i for i, m in enumerate(asked) if m["from"] not in (sk.reviewer, sk.author)), default=-1
@@ -900,7 +908,7 @@ def review_after_steps(cfg: Config, scope: str, step: str, found: Sequence[str])
     whose check passed, when the whole stage check passes.
     """
     sk = cfg.skeleton
-    asked = moves.for_task(cfg, task(scope), KIND)
+    asked = _asked(cfg, task(scope), drop=(moves.CANCELLED, moves.SUPERSEDED))
     if found or not asked or not sk.steps or step != sk.steps[-1] or auto(cfg, asked[-1]):
         return None
     cards = scope_cards(cfg, scope)
