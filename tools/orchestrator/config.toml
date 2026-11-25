@@ -458,8 +458,8 @@ queries = [
 # operators that read a whole label or all nodes, and the ones that join with no shared key
 explain = "EXPLAIN "
 # true: a store that cannot be reached to plan the design's queries fails the schema-design step.
-# The runner's config sets it true; false here while the offline tests read this file as is.
-require_plan = false
+# Only when the store's uri_env is set in the environment; unset (tests, CI): a note only.
+require_plan = true
 scan_operators = ["NodeByLabelScan", "AllNodesScan"]
 product_operators = ["CartesianProduct"]
 # a notification with one of these codes says the query calls something deprecated (the store

@@ -188,7 +188,7 @@ class Store:
     quiet_loggers: tuple[str, ...] = ()  # driver loggers silenced (errors only) during a plan check
     index_query: str = ""  # read-only query returning rows of labelsOrTypes, properties (lists)
     # True: a store that cannot be reached to plan the design's queries fails the schema-design
-    # step (False: the step only notes it)
+    # step when its uri_env is set in the environment (otherwise, or False: the step only notes it)
     require_plan: bool = False
 
 

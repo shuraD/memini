@@ -69,7 +69,7 @@ def _design(
         cfg, os.environ, [q.text for q in schemadesign.queries(doc)], notices
     )
     store = next((s for s in cfg.inventory.stores if s.explain), None)
-    if store is not None and store.require_plan and why:
+    if store is not None and store.require_plan and why and os.environ.get(store.uri_env):
         found.append(f"the store could not be reached to plan the queries: {why}")
     if store is not None and plans:
         found += schemadesign.plan_problems(
