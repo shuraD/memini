@@ -23,6 +23,8 @@ MODES = "modes.json"
 AUTONOMOUS, SUPERVISED = "autonomous", "supervised"
 STOPS = ("tool", "stop")  # a move of these kinds stops the task's other work (``supersede``)
 SUPERSEDED = "superseded"  # the status of an open move a newer one replaced
+CANCELLED = "cancelled"  # the status of a move a person withdrew; no runner serves it
+FINISHED = ("done", SUPERSEDED, CANCELLED)  # a move in one of these statuses is closed for good
 Move = dict[str, Any]
 Handler = Callable[[Config, Move], str]
 
@@ -166,13 +168,43 @@ def resolve(cfg: Config, move_id: str, result: str, by: str) -> None:
     )
 
 
+def cancel(cfg: Config, move_id: str, reason: str, by: str) -> Move:
+    """Withdraw an open move of any kind; it is never served again, not even as a retry.
+
+    The row stays (no history is deleted): status ``cancelled``, who, when and why, plus an ops
+    ledger row. A move that is already finished (done, superseded or cancelled) is refused.
+    """
+    with state.locked(cfg.state_dir / "moves.lock"):
+        rows = _read(cfg)
+        row = next((r for r in rows if r["id"] == move_id), None)
+        if row is None:
+            raise KeyError(move_id)
+        if row["status"] in FINISHED:
+            msg = f"{move_id} is already finished ({row['status']}); only an open move is cancelled"
+            raise ValueError(msg)
+        row.update(
+            status=CANCELLED,
+            result=f"cancelled: {reason}",
+            by=by,
+            reason=reason,
+            done_at=datetime.now(UTC).isoformat(timespec="seconds"),
+        )
+        _write(cfg, rows)
+    state.ops_log(
+        cfg, row["task"], "move_cancelled", f"{by}: {move_id}: {reason}", move=move_id, by=by
+    )
+    return row
+
+
 def wait(cfg: Config, move_id: str, timeout_s: float, poll_s: float = 5.0) -> Move | None:
-    """Wait until the move is resolved; return it, or None after ``timeout_s``."""
+    """Wait until the move is resolved; return it, or None after ``timeout_s`` or a cancel."""
     deadline = time.monotonic() + timeout_s
     while True:
         row = get(cfg, move_id)
         if row["status"] == "done":
             return row
+        if row["status"] == CANCELLED:
+            return None
         if time.monotonic() >= deadline:
             return None
         time.sleep(poll_s)

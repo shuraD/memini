@@ -748,6 +748,7 @@ def flow_steps(cfg: config.Config) -> list[tuple[str, list[tuple[str, bool]]]]:
             [
                 move("planner", "dispute"),
                 move("planner", "batch_failure"),
+                command("move-cancel"),
                 move(sk.author, "ask"),
                 move(sk.reviewer, "ask"),
             ],
@@ -791,6 +792,19 @@ def _cmd_serve_moves(cfg: config.Config, args: argparse.Namespace) -> int:
 def _cmd_move_done(cfg: config.Config, args: argparse.Namespace) -> int:
     task = moves.finish_tool(cfg, args.move_id, args.result, "devops")
     print(f"{task}: released; the squad's runner takes it again ({args.move_id} closed)")
+    return 0
+
+
+def _cmd_move_cancel(cfg: config.Config, args: argparse.Namespace) -> int:
+    try:
+        move = moves.cancel(cfg, args.move_id, args.reason, args.by)
+    except KeyError:
+        print(f"{args.move_id}: no such move")
+        return 1
+    except ValueError as err:
+        print(err)
+        return 1
+    print(f"{args.move_id} ({move['kind']}, {move['task']}): cancelled; no runner serves it")
     return 0
 
 
@@ -1267,6 +1281,10 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     md = add("move-done", "close a tool move: the tool is fixed, the waiting task is released")
     md.add_argument("move_id")
     md.add_argument("--result", required=True, help="what was fixed")
+    mc = add("move-cancel", "cancel an open move of any kind: it is never served again")
+    mc.add_argument("move_id")
+    mc.add_argument("--reason", required=True, help="why the move is withdrawn")
+    mc.add_argument("--by", default="owner", help="who cancels it (default: owner)")
     cw = add("ci-wait", "wait for the CI run of a pushed commit; red posts a move, exit 1")
     cw.add_argument("sha")
     cw.add_argument("--timeout", type=float, default=900)
@@ -1300,6 +1318,7 @@ _COMMANDS = {
     "ready": _cmd_ready,
     "land": _cmd_land,
     "move": _cmd_move,
+    "move-cancel": _cmd_move_cancel,
     "move-done": _cmd_move_done,
     "doc-fix": _cmd_doc_fix,
     "doc-drift": _cmd_doc_drift,
