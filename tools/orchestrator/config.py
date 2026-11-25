@@ -173,6 +173,7 @@ class Store:
     plan: str = "plan"  # the attribute of the run's second result (the summary) holding the plan
     scan_operators: tuple[str, ...] = ()  # plan operators that read every node of a label or all
     product_operators: tuple[str, ...] = ()  # plan operators that join without a shared key
+    index_query: str = ""  # read-only query returning rows of labelsOrTypes, properties (lists)
 
 
 @dataclass(frozen=True)
@@ -635,6 +636,7 @@ def _inventory(repo: Path, raw: Mapping[str, Any]) -> Inventory:
                 plan=str(st.get("plan", "plan")),
                 scan_operators=_strs(st, "scan_operators"),
                 product_operators=_strs(st, "product_operators"),
+                index_query=str(st.get("index_query", "")),
             )
         )
     notes = raw.get("notes_file")

@@ -66,7 +66,11 @@ def _design(
     store = next((s for s in cfg.inventory.stores if s.explain), None)
     if store is not None and plans:
         found += schemadesign.plan_problems(
-            doc, plans, store.scan_operators, store.product_operators
+            doc,
+            plans,
+            store.scan_operators,
+            store.product_operators,
+            inventory.live_indexes(cfg, os.environ),
         )
     return found
 
@@ -77,7 +81,10 @@ def _design_notes(cfg: Config, scope: str, doc: Path) -> list[str]:
     if not schemadesign.is_design(doc):
         return []
     _, why = inventory.explain(cfg, os.environ, [])
-    return [why] if why else []
+    live = inventory.live_indexes(cfg, os.environ)
+    return ([why] if why else []) + (
+        schemadesign.missing_indexes(doc, live) if live is not None else []
+    )
 
 
 def _library(

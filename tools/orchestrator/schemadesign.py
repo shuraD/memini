@@ -332,24 +332,42 @@ def citation_problems(inv: Mapping[str, object], doc: Path) -> list[str]:
     ]
 
 
+def designed_indexes(doc: Path) -> list[tuple[str, str]]:
+    """Return the (label, property) pairs the Properties table marks ``Index: yes``."""
+    return [
+        (c[0].strip(), c[1].strip())
+        for c in _table(doc, PROPERTY)
+        if c[4].strip().casefold().startswith("yes")
+    ]
+
+
+def missing_indexes(doc: Path, live: Collection[tuple[str, str]]) -> list[str]:
+    """Return a note per designed index the store does not have yet (the ones to create)."""
+    have = set(live)
+    return [
+        f"index {o}.{p} designed, not in the store yet: create it (ensure_schema)"
+        for o, p in designed_indexes(doc)
+        if (o, p) not in have
+    ]
+
+
 def plan_problems(
     doc: Path,
     plans: Mapping[str, Sequence[inventory.Operator] | str],
     scans: Collection[str],
     products: Collection[str],
+    live: Collection[tuple[str, str]] | None = None,
 ) -> list[str]:
     """Return where the store's plans of the queries break the rules (none: they pass).
 
     ``plans`` maps a query text to its operators (type, details) or to the store's error line
     (the text does not parse). A plan with a product operator is refused; so is a scan operator
     (``scans``) over a label (all nodes when its details give none) with an indexed property the
-    query names: the Properties table marks it ``Index: yes``.
+    query names: the Properties table marks it ``Index: yes``. ``live`` is the (label, property)
+    pairs the store has an index on: a designed index not among them cannot be used by a plan
+    yet, so its scan is no refusal (``missing_indexes`` notes it); None: unknown, all count.
     """
-    indexed = [
-        (c[0].strip(), c[1].strip())
-        for c in _table(doc, PROPERTY)
-        if c[4].strip().casefold().startswith("yes")
-    ]
+    indexed = [(o, p) for o, p in designed_indexes(doc) if live is None or (o, p) in set(live)]
     found: list[str] = []
     for q in queries(doc):
         plan = plans.get(q.text)

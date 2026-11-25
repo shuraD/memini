@@ -17,6 +17,7 @@ an entry is cited as ``<distribution>/<module>:<name>`` (the standard library's 
 from __future__ import annotations
 
 import ast
+import dataclasses
 import importlib
 import json
 import os
@@ -644,6 +645,35 @@ def _flatten(plan: Any, out: list[Operator]) -> list[Operator]:
         for child in plan.get("children") or ():
             _flatten(child, out)
     return out
+
+
+def live_indexes(cfg: Config, env: Mapping[str, str]) -> set[tuple[str, str]] | None:
+    """Return the (label, property) pairs the live store has an index on (None: not read).
+
+    Read with the ``index_query`` of the store that has an ``explain`` prefix; a store with no
+    such query, not reachable or refusing it gives None (the indexes are unknown).
+    """
+    store = next((s for s in cfg.inventory.stores if s.explain and s.index_query), None)
+    if store is None:
+        return None
+    asked = _ask(
+        dataclasses.replace(store, queries=(store.index_query,)),
+        cfg.inventory.local_hosts,
+        store_env(cfg, env),
+    )
+    rows = asked.get("results", {}).get(store.index_query)
+    if asked.get("state") != "reachable" or rows is None:
+        return None
+    found: set[tuple[str, str]] = set()
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        found.update(
+            (str(o), str(p))
+            for o in row.get("labelsOrTypes") or []
+            for p in row.get("properties") or []
+        )
+    return found
 
 
 def explain(
