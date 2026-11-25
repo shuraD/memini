@@ -238,6 +238,9 @@ deny_read = ["../memini-internal-mvp/capabilities/reference-hand-run"]  # never 
 # the size KPI the author works against: the section of kpi_file whose heading starts with kpi_heading
 kpi_file = "../memini-internal-mvp/procedures/FLOW-HYBRID.md"
 kpi_heading = "Size KPI"
+# the function every top caller opens the data store through (one gateway row of the skeleton):
+# a top caller counts as reading or writing the store only when its call chain holds it; empty = any row
+store_gateway = "open_store"
 budget_usd = "30"             # the draft run's budget; empty = max_budget_usd
 timeout_s = 5400              # the draft run's time limit; 0 = engine_timeout_s
 # the steps that follow the skeleton draft, in order, each its own run (owner 2026-11-23). With
@@ -454,6 +457,9 @@ queries = [
 # a plan is asked with this prefix (no run); the plan is the summary's attribute `plan`; the
 # operators that read a whole label or all nodes, and the ones that join with no shared key
 explain = "EXPLAIN "
+# true: a store that cannot be reached to plan the design's queries fails the schema-design step.
+# The runner's config sets it true; false here while the offline tests read this file as is.
+require_plan = false
 scan_operators = ["NodeByLabelScan", "AllNodesScan"]
 product_operators = ["CartesianProduct"]
 # a notification with one of these codes says the query calls something deprecated (the store

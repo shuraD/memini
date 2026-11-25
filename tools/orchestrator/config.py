@@ -148,6 +148,9 @@ class Skeleton:
     # functions, or its line matches interface_words (a regex; empty: never)
     entry_functions: tuple[str, ...] = ()
     interface_words: str = ""
+    # the function (by name) every top caller opens the data store through; the schema design's
+    # coverage check counts a top caller as reaching the store only through it (empty: any row)
+    store_gateway: str = ""
     # a hand-written reference's schema verdict -> the verdict the per-label stats count it as
     reference_verdicts: Mapping[str, str] = dataclasses.field(default_factory=dict)
 
@@ -184,6 +187,9 @@ class Store:
     ] = ()  # error status codes meaning the query names a missing index
     quiet_loggers: tuple[str, ...] = ()  # driver loggers silenced (errors only) during a plan check
     index_query: str = ""  # read-only query returning rows of labelsOrTypes, properties (lists)
+    # True: a store that cannot be reached to plan the design's queries fails the schema-design
+    # step (False: the step only notes it)
+    require_plan: bool = False
 
 
 @dataclass(frozen=True)
@@ -604,6 +610,7 @@ def _skeleton(
         },
         entry_functions=_strs(raw, "entry_functions"),
         interface_words=str(raw.get("interface_words", "")),
+        store_gateway=str(raw.get("store_gateway", "")),
         reference_verdicts={str(k): str(v) for k, v in raw.get("reference_verdicts", {}).items()},
     )
     for role in (out.author, out.reviewer):
@@ -657,6 +664,7 @@ def _inventory(repo: Path, raw: Mapping[str, Any]) -> Inventory:
                 index_missing=_strs(st, "index_missing"),
                 quiet_loggers=_strs(st, "quiet_loggers"),
                 index_query=str(st.get("index_query", "")),
+                require_plan=_flag(st, "require_plan", default=False),
             )
         )
     notes = raw.get("notes_file")

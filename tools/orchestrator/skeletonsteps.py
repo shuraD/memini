@@ -55,7 +55,9 @@ def _design(
     cfg: Config, scope: str, doc: Path, rows: Sequence[skeleton.Row], known: set[str]
 ) -> list[str]:
     del known
-    found = schemadesign.problems(doc, rows, flow_document(cfg, scope))
+    found = schemadesign.problems(
+        doc, rows, flow_document(cfg, scope), gateway=cfg.skeleton.store_gateway
+    )
     if not doc.is_file() or not schemadesign.is_design(doc):
         return found
     found += schemadesign.modeling_problems(doc)
@@ -63,10 +65,12 @@ def _design(
     if inv is not None:
         found += schemadesign.citation_problems(inv, doc)
     notices: dict[str, list[tuple[str, str]]] = {}
-    plans, _ = inventory.explain(
+    plans, why = inventory.explain(
         cfg, os.environ, [q.text for q in schemadesign.queries(doc)], notices
     )
     store = next((s for s in cfg.inventory.stores if s.explain), None)
+    if store is not None and store.require_plan and why:
+        found.append(f"the store could not be reached to plan the queries: {why}")
     if store is not None and plans:
         found += schemadesign.plan_problems(
             doc,

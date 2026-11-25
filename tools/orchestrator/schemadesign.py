@@ -186,14 +186,26 @@ def _chain(row: skeleton.Row, rows: Sequence[skeleton.Row]) -> list[skeleton.Row
     return list(found.values())
 
 
-def _coverage(qs: Sequence[Query], rows: Sequence[skeleton.Row]) -> list[str]:
-    """Return the top callers whose own call chain reads or writes the store but send no query."""
+def _reaches_store(chain: Sequence[skeleton.Row], gateway: str) -> bool:
+    """Return whether a call chain reads or writes the store (through ``gateway`` when named)."""
+    if gateway and not any(c.name == gateway for c in chain):
+        return False
+    return any(c.reads or c.writes for c in chain)
+
+
+def _coverage(qs: Sequence[Query], rows: Sequence[skeleton.Row], gateway: str = "") -> list[str]:
+    """Return the top callers whose own call chain reads or writes the store but send no query.
+
+    ``gateway`` names the one function through which a top caller opens the store: when set, a
+    top caller reaches the store only if its chain holds a row of that name (rows reached
+    without it do not count). Empty: any row of the chain that reads or writes counts.
+    """
     sent = {r for q in qs for r in q.rows}
     return [
         f"top caller {r.id} reads or writes the store (its call chain does) but no query names "
         "it in a Top caller cell"
         for r in rows
-        if r.id and r.top and r.id not in sent and any(c.reads or c.writes for c in _chain(r, rows))
+        if r.id and r.top and r.id not in sent and _reaches_store(_chain(r, rows), gateway)
     ]
 
 
@@ -432,11 +444,19 @@ def plan_problems(
     return found
 
 
-def problems(doc: Path, rows: Sequence[skeleton.Row], flow_doc: Path | None) -> list[str]:
+def problems(
+    doc: Path,
+    rows: Sequence[skeleton.Row],
+    flow_doc: Path | None,
+    *,
+    gateway: str = "",
+) -> list[str]:
     """Return where the schema design document ``doc`` breaks its rules (none: it passes).
 
     ``rows`` are the skeleton rows; ``flow_doc`` is the flow-merge document (None: no flow-merge
     step is on, so What flow is not checked against flow ids; a document not yet written fails).
+    ``gateway`` is the function name every top caller opens the store through ([skeleton]
+    store_gateway; empty: not used, see ``_coverage``).
     """
     if not doc.is_file():
         return [f"{doc.name} is not written"]
@@ -448,7 +468,7 @@ def problems(doc: Path, rows: Sequence[skeleton.Row], flow_doc: Path | None) -> 
     by_row = _flows_by_row(flow_doc, rows) if flow_doc else {}
     flows = flowmerge.flow_ids(flow_doc) if flow_doc else None
     found = _query_problems(qs, flows, by_row, {r.id for r in rows if r.id})
-    found += _coverage(qs, rows)
+    found += _coverage(qs, rows, gateway)
     return found + _schema_problems(doc, qs)
 
 
