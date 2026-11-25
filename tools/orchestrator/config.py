@@ -173,6 +173,11 @@ class Store:
     plan: str = "plan"  # the attribute of the run's second result (the summary) holding the plan
     scan_operators: tuple[str, ...] = ()  # plan operators that read every node of a label or all
     product_operators: tuple[str, ...] = ()  # plan operators that join without a shared key
+    notifications: str = "notifications"  # the summary attribute holding the store's notifications
+    notice_code: str = "code"  # the field of a notification holding its status code
+    notice_text: str = "description"  # the field of a notification holding its text
+    deprecated: tuple[str, ...] = ()  # notification codes meaning a query uses a deprecated call
+    quiet_loggers: tuple[str, ...] = ()  # driver loggers silenced (errors only) during a plan check
     index_query: str = ""  # read-only query returning rows of labelsOrTypes, properties (lists)
 
 
@@ -636,6 +641,11 @@ def _inventory(repo: Path, raw: Mapping[str, Any]) -> Inventory:
                 plan=str(st.get("plan", "plan")),
                 scan_operators=_strs(st, "scan_operators"),
                 product_operators=_strs(st, "product_operators"),
+                notifications=str(st.get("notifications", "notifications")),
+                notice_code=str(st.get("notice_code", "code")),
+                notice_text=str(st.get("notice_text", "description")),
+                deprecated=_strs(st, "deprecated"),
+                quiet_loggers=_strs(st, "quiet_loggers"),
                 index_query=str(st.get("index_query", "")),
             )
         )

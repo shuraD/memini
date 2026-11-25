@@ -357,6 +357,9 @@ def plan_problems(
     scans: Collection[str],
     products: Collection[str],
     live: Collection[tuple[str, str]] | None = None,
+    *,
+    notices: Mapping[str, Sequence[tuple[str, str]]] | None = None,
+    deprecated: Collection[str] = (),
 ) -> list[str]:
     """Return where the store's plans of the queries break the rules (none: they pass).
 
@@ -366,6 +369,9 @@ def plan_problems(
     query names: the Properties table marks it ``Index: yes``. ``live`` is the (label, property)
     pairs the store has an index on: a designed index not among them cannot be used by a plan
     yet, so its scan is no refusal (``missing_indexes`` notes it); None: unknown, all count.
+    ``notices`` maps a query text to the (code, text) notifications of its plan: one whose code is
+    in ``deprecated`` refuses the query and quotes the replacement the store names; any other
+    notification (a missing label on an empty store, ...) is no problem.
     """
     indexed = [(o, p) for o, p in designed_indexes(doc) if live is None or (o, p) in set(live)]
     found: list[str] = []
@@ -374,6 +380,11 @@ def plan_problems(
         if plan is None:
             continue
         where = f"query {q.id}"
+        found += [
+            f"{where}: the store says it is deprecated: {text}"
+            for code, text in (notices or {}).get(q.text, ())
+            if code in deprecated
+        ]
         if isinstance(plan, str):
             found.append(f"{where}: the store does not parse it: {plan}")
             continue

@@ -62,7 +62,10 @@ def _design(
     inv = inventory.load(cfg)
     if inv is not None:
         found += schemadesign.citation_problems(inv, doc)
-    plans, _ = inventory.explain(cfg, os.environ, [q.text for q in schemadesign.queries(doc)])
+    notices: dict[str, list[tuple[str, str]]] = {}
+    plans, _ = inventory.explain(
+        cfg, os.environ, [q.text for q in schemadesign.queries(doc)], notices
+    )
     store = next((s for s in cfg.inventory.stores if s.explain), None)
     if store is not None and plans:
         found += schemadesign.plan_problems(
@@ -71,6 +74,8 @@ def _design(
             store.scan_operators,
             store.product_operators,
             inventory.live_indexes(cfg, os.environ),
+            notices=notices,
+            deprecated=store.deprecated,
         )
     return found
 

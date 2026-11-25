@@ -20,6 +20,7 @@ import ast
 import dataclasses
 import importlib
 import json
+import logging
 import os
 import re
 import sys
@@ -29,6 +30,7 @@ import warnings
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from fnmatch import fnmatch
+from functools import partial
 from importlib import metadata
 from pathlib import Path
 from typing import Any
@@ -676,13 +678,29 @@ def live_indexes(cfg: Config, env: Mapping[str, str]) -> set[tuple[str, str]] | 
     return found
 
 
+def _notices(summary: Any, store: Store) -> list[tuple[str, str]]:
+    """Return the (code, text) of each notification the store put on a plan."""
+    out: list[tuple[str, str]] = []
+    for note in getattr(summary, store.notifications, None) or ():
+        get = note.get if isinstance(note, Mapping) else partial(getattr, note)
+        out.append(
+            (str(get(store.notice_code, "")), " ".join(str(get(store.notice_text, "")).split()))
+        )
+    return out
+
+
 def explain(
-    cfg: Config, env: Mapping[str, str], texts: Sequence[str]
+    cfg: Config,
+    env: Mapping[str, str],
+    texts: Sequence[str],
+    notices: dict[str, list[tuple[str, str]]] | None = None,
 ) -> tuple[dict[str, list[Operator] | str], str]:
     """Return the plan of each query text of the store that has an ``explain`` prefix.
 
     Per text: its operators, or the store's error line (the text does not parse). The second
     value is why no plan was asked ("": the store answered; else a note: no store, not reachable).
+    ``notices``, when given, is filled with the (code, text) notifications of each text. The
+    store's ``quiet_loggers`` are silenced to errors while the plans are asked.
     """
     store = next((s for s in cfg.inventory.stores if s.explain), None)
     if store is None:
@@ -694,15 +712,23 @@ def explain(
             f"store {store.name} {why['state']} ({why['error']}): the query plans were not checked",
         )
     plans: dict[str, list[Operator] | str] = {}
+    loggers = [logging.getLogger(n) for n in store.quiet_loggers]
+    levels = [lg.level for lg in loggers]
+    for lg in loggers:
+        lg.setLevel(logging.ERROR)
     try:
         for text in texts:
             try:
                 res = getattr(conn, store.run)(store.explain + text)
                 summary = res[1] if isinstance(res, tuple) and len(res) > 1 else res
                 plans[text] = _flatten(getattr(summary, store.plan, None), [])
+                if notices is not None:
+                    notices[text] = _notices(summary, store)
             except Exception as exc:  # the store refused this one text
                 plans[text] = _error(exc)
     finally:
+        for lg, level in zip(loggers, levels, strict=True):
+            lg.setLevel(level)
         close = getattr(conn, "close", None)
         if callable(close):
             close()
