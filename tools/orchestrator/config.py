@@ -169,6 +169,8 @@ class Store:
     password_env: str = ""
     options: Mapping[str, Any] = dataclasses.field(default_factory=dict)  # keywords of connect
     census: tuple[str, ...] = ()  # read-only queries returning rows of kind, name, property
+    query_language: str = ""  # the name of the store's query language, filled into prompts
+    capabilities_hint: str = ""  # examples of the store's built-in capabilities, for prompts
     explain: str = ""  # the text put before a query to get its plan without running it
     plan: str = "plan"  # the attribute of the run's second result (the summary) holding the plan
     scan_operators: tuple[str, ...] = ()  # plan operators that read every node of a label or all
@@ -640,6 +642,8 @@ def _inventory(repo: Path, raw: Mapping[str, Any]) -> Inventory:
                 password_env=str(st.get("password_env", "")),
                 options=dict(st.get("options", {})),
                 census=_strs(st, "census"),
+                query_language=str(st.get("query_language", "")),
+                capabilities_hint=str(st.get("capabilities_hint", "")),
                 explain=str(st.get("explain", "")),
                 plan=str(st.get("plan", "plan")),
                 scan_operators=_strs(st, "scan_operators"),

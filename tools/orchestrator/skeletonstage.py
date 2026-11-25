@@ -431,6 +431,7 @@ def _values(
     else:
         argv_check = [*command, "docs-check", scope, "--step", step]
     argv_check += ["--cards", ",".join(cards)] if cards else []
+    store = next((x for x in cfg.inventory.stores if x.name == cfg.census.store), None)
     note = "  (before the stubs exist, a planned file or function reported as missing is expected)"
     return {
         "scope": scope,
@@ -441,6 +442,8 @@ def _values(
         "old_code": str(sk.old_code or "none"),
         "repo": str(cfg.repo),
         "kpi": kpi(cfg),
+        "store_language": store.query_language if store and store.query_language else "query",
+        "store_capabilities_hint": store.capabilities_hint if store else "",
         "documents": "\n".join(f"- {docs[k]}" for k in own),
         "pre_documents": "\n".join(f"- {docs[sk.step[n].document]}" for n in sk.pre_steps)
         or "none",

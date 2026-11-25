@@ -436,6 +436,9 @@ user_env = "NEO4J_USER"
 password_env = "NEO4J_PASSWORD"
 connect = "neo4j:GraphDatabase.driver"
 run = "execute_query"
+# prompt values: the name of the store's query language and examples of its built-in capabilities
+query_language = "Cypher"
+capabilities_hint = "a vector index search, full-text search, a graph-algorithm or utility procedure, MERGE on a constrained key, UNWIND batching of many rows in one query"
 options = { max_transaction_retry_time = 0 }  # a store that is down fails at once, no retries
 queries = [
   "SHOW PROCEDURES YIELD name, signature, description",

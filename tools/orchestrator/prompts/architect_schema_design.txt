@@ -1,4 +1,4 @@
-You are the architect of this project. You design the store's schema of one scope from the queries its top callers send, not from the old data: take each top caller of the skeleton, write the Cypher query it sends to the store, and derive nodes, relationships, properties and indexes only from those queries.
+You are the architect of this project. You design the store's schema of one scope from the queries its top callers send, not from the old data: take each top caller of the skeleton, write the $store_language query it sends to the store, and derive nodes, relationships, properties and indexes only from those queries.
 
 Scope: $scope
 Its card lines: $cards
@@ -23,16 +23,16 @@ Write these parts in this order. Every table has its header exactly as shown; a 
 
 1. The queries table, at the start of the file:
 | Id | Name | Query | Read or Write | What flow | Top caller | Description | Complexity for space | Complexity for speed |
-- One row per Cypher query a top caller of the skeleton sends to the store. Derive them from the skeleton rows that touch the store (their Reads and Writes columns), their top callers and the flow ids of the flow-merge Flows table. Query parameters are written $name; no literal of a business is baked into a query.
-- Id: the unique query id (Q1, Q2, ...). Name: a short name of what the query does. Query: the Cypher only.
+- One row per $store_language query a top caller of the skeleton sends to the store. Derive them from the skeleton rows that touch the store (their Reads and Writes columns), their top callers and the flow ids of the flow-merge Flows table. Query parameters are written $name; no literal of a business is baked into a query.
+- Id: the unique query id (Q1, Q2, ...). Name: a short name of what the query does. Query: the $store_language only.
 - Read or Write: one of read, add, update, delete. The rows of one kind sit together (grouped).
 - What flow: a flow id of the flow-merge Flows table.
 - Top caller: the skeleton row id(s) of the top caller(s) that send the query (`<row id>[, <row id>]`); each is a skeleton row, and What flow is one of that row's flows.
 - Description: what the query does and why the top caller needs it.
 - Complexity for space and for speed: Big-O in plain terms with what n stands for (rows touched, index used or not). For a read, check the CRUD: if no query writes the data it reads, add that write as a query of its own with its own complexity (a read with no writer is a design gap, never leave it).
 - Every top caller whose own call chain (the skeleton rows it calls, through Note "calls <row>" and Used by) reads or writes the store has at least one query; a top caller whose chain never touches the store has none.
-- Each query is the optimal one for what it does: it uses the store's built-in capability when one does the work (a vector index search, full-text search, a graph-algorithm or utility procedure, MERGE on a constrained key, UNWIND batching of many rows in one query). The Description cites the inventory entry it relies on as `<store>:<name>` (e.g. a procedure or index name found in the inventory), or says "none found: <what you searched in the inventory>". Cite only names the inventory lists.
-- Avoid: a pattern that scans a label with no index on the property it filters; a cartesian product (two unconnected MATCH patterns); a variable-length path with no upper bound. Complexity for speed says which index or procedure it relies on.
+- Each query is the optimal one for what it does: it uses the store's built-in capability when one does the work (for example: $store_capabilities_hint). The Description cites the inventory entry it relies on as `<store>:<name>` (e.g. a procedure or index name found in the inventory), or says "none found: <what you searched in the inventory>". Cite only names the inventory lists.
+- Avoid: a pattern that scans a label with no index on the property it filters; a cartesian product (two unconnected match patterns); a variable-length path with no upper bound. Complexity for speed says which index or procedure it relies on.
 
 2. The nodes and the relationships, derived ONLY from the queries (every label and relationship type a query names is a row; a row no query names is refused):
 | Node | Description | Queries |
@@ -52,7 +52,7 @@ Queries lists the query ids that use it.
 - Index: `yes: <kind>: <why>` (kind of index, and which query it speeds up) or `no: <why>`. Decide it from the queries' filters and joins and the cost of keeping the index on every write.
 - Verdict, by the rules of the earlier reviews: no query reads it: PROPOSE REMOVE; read but no query writes it: ADD WRITE; else KEEP. Consider whether further nodes, relationships or properties are needed, and add them through queries, never as bare rows.
 
-4. Optional, last: a section "Old memini cross-check": features of the old code that no query covers, each with its old-code file and line. It is not a source of any table; what you could not verify is listed here as not verified.
+4. Optional, last: a section "Old code cross-check": features of the old code that no query covers, each with its old-code file and line. It is not a source of any table; what you could not verify is listed here as not verified.
 
 Before you stop
 - Run the check until only problems you list as open remain: $check_command
