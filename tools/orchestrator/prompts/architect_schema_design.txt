@@ -21,12 +21,13 @@ $feedback
 Write these parts in this order. Every table has its header exactly as shown; a cell never holds the character | (write the query without it); a cell is never empty or "-".
 
 1. The queries table, at the start of the file:
-| Query | Read or Write | What flow | Description | Complexity for space | Complexity for speed |
+| Id | Name | Query | Read or Write | What flow | Top caller | Description | Complexity for space | Complexity for speed |
 - One row per Cypher query a top caller of the skeleton sends to the store. Derive them from the skeleton rows that touch the store (their Reads and Writes columns), their top callers and the flow ids of the flow-merge Flows table. Query parameters are written $name; no literal of a business is baked into a query.
-- Query: `<query id>: <the Cypher>`, one id per row, unique (Q1, Q2, ...).
+- Id: the unique query id (Q1, Q2, ...). Name: a short name of what the query does. Query: the Cypher only.
 - Read or Write: one of read, add, update, delete. The rows of one kind sit together (grouped).
 - What flow: a flow id of the flow-merge Flows table.
-- Description: starts with the skeleton row id(s) of the top caller(s) that send it, then a colon: `<row id>[, <row id>]: what the query does`.
+- Top caller: the skeleton row id(s) of the top caller(s) that send the query (`<row id>[, <row id>]`); each is a skeleton row, and What flow is one of that row's flows.
+- Description: what the query does and why the top caller needs it.
 - Complexity for space and for speed: Big-O in plain terms with what n stands for (rows touched, index used or not). For a read, check the CRUD: if no query writes the data it reads, add that write as a query of its own with its own complexity (a read with no writer is a design gap, never leave it).
 - Every top caller whose flow reads or writes the store has at least one query.
 

@@ -3,10 +3,11 @@
 The document starts from the queries the skeleton's top callers send to the store and derives the
 schema from them, in this order (each table is found by its header, ``skeleton.table``):
 
-1. ``| Query | Read or Write | What flow | Description | Complexity for space | Complexity for
-   speed |``: one row per query. The Query cell is ``<query id>: <Cypher>``; the Description
-   starts with the skeleton row ids (top callers) that send it: ``<row id>[, <row id>]: <text>``.
-   Read or Write is read, add, update or delete, and the rows of one kind sit together.
+1. ``| Id | Name | Query | Read or Write | What flow | Top caller | Description | Complexity for
+   space | Complexity for speed |``: one row per query. Id is the unique query id, Name a short
+   name of what it does, Query the Cypher; Top caller lists the skeleton row ids that send it
+   (``<row id>[, <row id>]``). Read or Write is read, add, update or delete, and the rows of one
+   kind sit together.
 2. ``| Node | Description | Queries |`` and ``| Relationship | From -> To | Description |
    Queries |``: only what the queries name.
 3. ``| Owner | Property | Written by | Read by | Index | Verdict |``: a node or relationship
@@ -25,9 +26,12 @@ from pathlib import Path
 from tools.orchestrator import flowmerge, skeleton
 
 QUERY = (
+    "Id",
+    "Name",
     "Query",
     "Read or Write",
     "What flow",
+    "Top caller",
     "Description",
     "Complexity for space",
     "Complexity for speed",
@@ -42,8 +46,7 @@ VERDICTS = (KEEP, REMOVE, ADD_WRITE)
 _NONE = ("", "-")
 _INDEX = {"yes": 3, "no": 2}  # an Index cell: its parts (yes + kind + why, no + why)
 _INDEX_NEEDS = {"yes": "a kind and a why", "no": "a why"}
-_ID = re.compile(r"^`?([A-Za-z][\w.-]*)`?\s*:\s*(.*)$", re.DOTALL)
-_ROWS = re.compile(r"^([\w.-]+(?:\s*,\s*[\w.-]+)*)\s*:")
+_ID = re.compile(r"^`?([A-Za-z][\w.-]*)`?$")
 _NODE = re.compile(r"\(\s*\w*\s*:\s*`?([A-Za-z_]\w*)")
 _REL = re.compile(r"\[\s*\w*\s*:\s*`?([A-Za-z_]\w*)")
 
@@ -53,10 +56,11 @@ class Query:
     """One row of the query table."""
 
     id: str
+    name: str
     text: str
     kind: str
     flow: str
-    rows: tuple[str, ...]  # the skeleton rows (top callers) its Description names
+    rows: tuple[str, ...]  # the skeleton rows (top callers) its Top caller cell names
     cells: tuple[str, ...]  # the row's cells, as written
 
 
@@ -75,15 +79,15 @@ def queries(doc: Path) -> list[Query]:
     found: list[Query] = []
     for given in skeleton.table(doc, QUERY):
         cells = _cells(given, len(QUERY))
-        named = _ID.match(cells[0])
-        rows = _ROWS.match(cells[3])
+        named = _ID.match(cells[0].strip())
         found.append(
             Query(
-                id=named[1] if named else "",
-                text=named[2].strip("` ") if named else cells[0],
-                kind=cells[1].strip("` ").casefold(),
-                flow=cells[2].strip("` "),
-                rows=tuple(_ids(rows[1])) if rows else (),
+                id=named[1] if named else cells[0].strip(),
+                name=cells[1].strip(),
+                text=cells[2].strip("` "),
+                kind=cells[3].strip("` ").casefold(),
+                flow=cells[4].strip("` "),
+                rows=tuple(_ids(cells[5].replace("`", ""))),
                 cells=tuple(cells),
             )
         )
@@ -110,31 +114,31 @@ def _flows_by_row(flow_doc: Path, rows: Sequence[skeleton.Row]) -> dict[str, set
 
 
 def _query_problems(
-    qs: Sequence[Query], flows: Collection[str], by_row: dict[str, set[str]], ids: set[str]
+    qs: Sequence[Query], flows: Collection[str] | None, by_row: dict[str, set[str]], ids: set[str]
 ) -> list[str]:
     found: list[str] = []
     seen: set[str] = set()
     for n, q in enumerate(qs, 1):
         where = f"query row {n} ({q.id or '?'})"
-        if not q.id or not q.text:
-            found.append(f"{where}: the Query cell is not '<query id>: <Cypher>'")
+        if not _ID.match(q.id):
+            found.append(f"{where}: the Id cell {q.id!r} is not a query id (Q1, Q2, ...)")
         elif q.id in seen:
             found.append(f"{where}: the query id {q.id} is used twice")
         seen.add(q.id)
         found += [
             f"{where}: {QUERY[i]} is empty"
             for i, cell in enumerate(q.cells)
-            if i > 0 and cell.strip(" `") in _NONE
+            if cell.strip(" `") in _NONE
         ]
         if q.kind and q.kind not in KINDS:
             found.append(f"{where}: Read or Write {q.kind!r} is not one of {', '.join(KINDS)}")
-        if q.flow and q.flow not in flows:
+        if flows is not None and q.flow and q.flow not in flows:
             found.append(f"{where}: What flow {q.flow!r} is not a flow of the flow-merge document")
         if not q.rows:
-            found.append(f"{where}: the Description does not start '<row id>: ' (the top caller)")
+            found.append(f"{where}: the Top caller cell names no skeleton row id")
         for r in q.rows:
             if r not in ids:
-                found.append(f"{where}: the Description names {r!r}, which is no skeleton row")
+                found.append(f"{where}: the Top caller {r!r} is no skeleton row")
             elif by_row.get(r) and q.flow and q.flow not in by_row[r]:
                 found.append(f"{where}: {q.flow} is not a flow of row {r} ({sorted(by_row[r])})")
     order = [q.kind for q in qs if q.kind in KINDS]
@@ -154,7 +158,7 @@ def _coverage(
     sent = {r for q in qs for r in q.rows}
     return [
         f"top caller {r.id} reads or writes the store (its flow does) but no query names it "
-        "at the start of its Description"
+        "in a Top caller cell"
         for r in rows
         if r.id
         and r.top
@@ -250,17 +254,18 @@ def _index_problems(where: str, index: str) -> list[str]:
 def problems(doc: Path, rows: Sequence[skeleton.Row], flow_doc: Path | None) -> list[str]:
     """Return where the schema design document ``doc`` breaks its rules (none: it passes).
 
-    ``rows`` are the skeleton rows; ``flow_doc`` is the flow-merge document (None: not on).
+    ``rows`` are the skeleton rows; ``flow_doc`` is the flow-merge document (None: no flow-merge
+    step is on, so What flow is not checked against flow ids; a document not yet written fails).
     """
     if not doc.is_file():
         return [f"{doc.name} is not written"]
     qs = queries(doc)
     if not qs:
         return [f"{doc.name} has no query table ({' | '.join(QUERY)})"]
-    if flow_doc is None or not flow_doc.is_file():
+    if flow_doc is not None and not flow_doc.is_file():
         return ["the flow-merge document is not written: What flow cannot be checked"]
-    by_row = _flows_by_row(flow_doc, rows)
-    flows = flowmerge.flow_ids(flow_doc)
+    by_row = _flows_by_row(flow_doc, rows) if flow_doc else {}
+    flows = flowmerge.flow_ids(flow_doc) if flow_doc else None
     found = _query_problems(qs, flows, by_row, {r.id for r in rows if r.id})
     found += _coverage(qs, rows, by_row)
     return found + _schema_problems(doc, qs)

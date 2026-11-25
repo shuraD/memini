@@ -62,7 +62,22 @@ SIZES = (
 )
 STEPS_GOOD = HEAD_RW + EXISTING_RW + PLANNED_RW + SIZES
 STEPS_NO_A3 = HEAD_RW + EXISTING_RW + SIZES  # card A3 has no function: the machine check fails
-STEPS = ("schema-review", "library-review", "reuse-review")  # the step runs after the skeleton
+STEPS = ("schema-design", "library-review", "reuse-review")  # the step runs after the skeleton
+DESIGN = (
+    "| Id | Name | Query | Read or Write | What flow | Top caller | Description "
+    "| Complexity for space | Complexity for speed |\n"
+    "|---|---|---|---|---|---|---|---|---|\n"
+    "| Q1 | read name | MATCH (e:Entity)-[:LINKS]->(:Entity) RETURN e.name "
+    "| read | f1 | F1 | reads names "
+    "| O(n) rows | O(n) scan |\n"
+    "| Q2 | add name | CREATE (e:Entity {name: $name}) | add | f1 | F2 | stores a name "
+    "| O(1) | O(1) |\n"
+    "\n| Node | Description | Queries |\n|---|---|---|\n| Entity | a thing | Q1, Q2 |\n"
+    "\n| Relationship | From -> To | Description | Queries |\n|---|---|---|---|\n"
+    "| LINKS | Entity -> Entity | a link | Q1 |\n"
+    "\n| Owner | Property | Written by | Read by | Index | Verdict |\n|---|---|---|---|---|---|\n"
+    "| Entity | name | Q2 | Q1 | no: small | KEEP |\n"
+)
 WORDS = "Owner 2026-11-22: 'approved'"
 
 
@@ -118,6 +133,8 @@ class Stage:
             head, _sep, rest = text.partition(schemausage.START)
             new = schemausage.section(list(rows.values()), kept[1])
             return head + new + rest.partition(schemausage.END)[2]
+        if kind == "schema" and schemausage.START not in text:  # the schema design document
+            return DESIGN
         if kind == "libraries":
             ids = [r.id for r in skeleton.read(sk.doc("skeleton", "baseline"))[0] if r.id]
             lines = "".join(f"| {i} | f | it works | none found: x | KEEP | 0 |\n" for i in ids)
