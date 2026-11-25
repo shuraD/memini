@@ -234,3 +234,32 @@ def test_missing_indexes_lists_exactly_the_designed_ones_not_live(tmp_path: Path
     assert schemadesign.missing_indexes(doc, {("Entity", "name"), ("Other", "x")}) == []
     doc.write_text(doc_text(prop=NOIDX))
     assert schemadesign.missing_indexes(doc, set()) == []
+
+
+# --------------------------------------------------------------- notifications
+DEPRECATED = ("01N00", "01N01", "01N02")
+REPLACEMENT = "Use the SEARCH clause instead of db.index.vector.queryNodes"
+
+
+def _notified(tmp_path: Path, notices: list[tuple[str, str]]) -> list[str]:
+    doc = tmp_path / "SCHEMA.md"
+    doc.write_text(doc_text(prop=NOIDX))
+    plans = {Q2_TEXT: [("ProduceResults@neo4j", "e.name")]}
+    return schemadesign.plan_problems(
+        doc, plans, SCANS, PRODUCTS, notices={Q2_TEXT: notices}, deprecated=DEPRECATED
+    )
+
+
+def test_a_query_with_a_deprecated_status_code_is_refused_quoting_the_replacement(
+    tmp_path: Path,
+) -> None:
+    """Rule: a query whose notifications carry a deprecated status code is refused and the
+    problem names the query and quotes the replacement text the store gave."""
+    found = _notified(tmp_path, [("01N01", REPLACEMENT)])
+    assert _has(found, "query Q2", "deprecated", REPLACEMENT)
+
+
+def test_a_missing_label_notification_is_not_refused(tmp_path: Path) -> None:
+    """Rule: a notification whose code is not in the deprecated list (01N50, missing label on
+    an empty store) is no problem."""
+    assert _notified(tmp_path, [("01N50", "the label Entity does not exist")]) == []
