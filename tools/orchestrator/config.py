@@ -328,6 +328,13 @@ class Config:
     test_review: bool = False
     owner_role: str = ""  # the sender name of the owner's own proposals (a doc fix of the owner)
     doc_fix_history: Path = Path()  # before/after copies of every owner doc fix
+    # header names (a header cell starts with the name, any case) of the capability tables'
+    # columns that hold a card's text and its old-code evidence (the doc fix writes them)
+    card_column: str = "capability"
+    evidence_column: str = "evidence"
+    # a table with no header row: the split-row cells (the first cell after the leading bar is 1)
+    card_column_index: int = 4
+    evidence_column_index: int = 6
     graph_name_paths: tuple[str, ...] = ()
     docstring_paths: tuple[str, ...] = ()
     nonproduction_patterns: tuple[str, ...] = ()
@@ -886,6 +893,10 @@ def load_config(
         plan_max_waves=int(raw.get("plan_max_waves", 4)),
         owner_role=str(raw.get("owner_role", "")),
         doc_fix_history=paths["state_dir"] / str(raw.get("doc_fix_history", "doc-fix-history")),
+        card_column=str(raw.get("card_column", "capability")),
+        evidence_column=str(raw.get("evidence_column", "evidence")),
+        card_column_index=int(raw.get("card_column_index", 4)),
+        evidence_column_index=int(raw.get("evidence_column_index", 6)),
         qa_gate_checks={
             str(k): tuple(str(a) for a in v) for k, v in raw.get("qa_gate_checks", {}).items()
         },

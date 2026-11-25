@@ -115,6 +115,13 @@ def drift(cfg: Config) -> list[str]:
     ]
 
 
+def _column(header: Sequence[str], name: str) -> int | None:
+    """Return the index of the header cell that starts with ``name`` (any case), else None."""
+    return next(
+        (i for i, h in enumerate(header) if h.strip().lower().startswith(name.lower())), None
+    )
+
+
 def _rewrite(path: Path, key: str, edits: dict[int, str]) -> bool:
     """Set cells of the table row whose first cell is ``key``; return True when the file changed."""
     lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
@@ -132,12 +139,41 @@ def _rewrite(path: Path, key: str, edits: dict[int, str]) -> bool:
     return True
 
 
+def _table_edits(cfg: Config, table: Path, text: str, evidence: str) -> dict[int, str]:
+    """Return the cell edits (split index -> value) of a capability table, found by header name.
+
+    The header is the row whose first cell is ``#``; its cell names ``cfg.card_column`` and
+    ``cfg.evidence_column`` give the columns, so each area file may order its columns freely.
+    A table with no header row uses ``card_column_index`` and ``evidence_column_index``.
+    """
+    for line in table.read_text(encoding="utf-8").splitlines():
+        header = [c.strip() for c in line.strip().strip("|").split("|")]
+        if line.lstrip().startswith("|") and header[0] == "#":
+            wanted = {
+                cfg.card_column: text,
+                **({cfg.evidence_column: f"`{evidence}`"} if evidence else {}),
+            }
+            edits = {}
+            for name, value in wanted.items():
+                if (col := _column(header, name)) is None:
+                    msg = f"{table} has no column named {name!r}"
+                    raise ValueError(msg)
+                edits[col + 1] = value  # a split row has an empty cell before the first bar
+            return edits
+    return {  # no header row: the configured positions
+        cfg.card_column_index: text,
+        **({cfg.evidence_column_index: f"`{evidence}`"} if evidence else {}),
+    }
+
+
 def apply(cfg: Config, card: str, text: str, evidence: str = "") -> list[Path]:
     """Set the card's text (and old-code evidence) in every document row; return files changed.
 
     The squad card and ``VERSIONS.md`` hold the text in column 2; the capability table of the
-    area (``archrag.md``...) holds it in column 4 and the evidence in column 6, so a rebuild
-    of the cards from the tables writes the same text. Called only by vp-rnd's approval.
+    area (``archrag.md``...) holds it in its ``capability`` column and the evidence in its
+    ``evidence`` column (found by header name, ``card_column`` / ``evidence_column`` in the
+    config), so a rebuild of the cards from the tables writes the same text. Called only by
+    vp-rnd's approval.
     """
     docs = cfg.cards_dir.parent
     changed = [
@@ -146,8 +182,7 @@ def apply(cfg: Config, card: str, text: str, evidence: str = "") -> list[Path]:
         if _rewrite(p, card, {2: text})
     ]
     table = docs / "capabilities" / f"{enqueue.CAPABILITY_FILES[card[0]]}.md"
-    edits = {4: text, **({6: f"`{evidence}`"} if evidence else {})}
-    if table.exists() and _rewrite(table, card[1:], edits):
+    if table.exists() and _rewrite(table, card[1:], _table_edits(cfg, table, text, evidence)):
         changed.append(table)
     return changed
 
