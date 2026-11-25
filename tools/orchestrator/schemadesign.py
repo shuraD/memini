@@ -351,6 +351,31 @@ def missing_indexes(doc: Path, live: Collection[tuple[str, str]]) -> list[str]:
     ]
 
 
+def _designed_missing(
+    doc: Path,
+    q: Query,
+    error: str,
+    codes: Collection[str],
+    live: Collection[tuple[str, str]] | None,
+) -> bool:
+    """Tell whether a plan error is a missing index the design declares and the store lacks.
+
+    The error line carries one of ``codes``. The index counts as declared when the name the store
+    quotes (``'chunk_embedding'``) is the designed label and property joined (case and separators
+    aside), or when the query names the designed label and property.
+    """
+    if not any(c in error for c in codes):
+        return False
+    quoted = {re.sub(r"[\W_]", "", n).casefold() for n in re.findall(r"'([^']+)'", error)}
+    have = set(live) if live is not None else set()
+    for o, p in designed_indexes(doc):
+        if (o, p) in have:
+            continue
+        if f"{o}{p}".casefold() in quoted or (_named(q.text, o) and _named(q.text, p)):
+            return True
+    return False
+
+
 def plan_problems(
     doc: Path,
     plans: Mapping[str, Sequence[inventory.Operator] | str],
@@ -360,6 +385,7 @@ def plan_problems(
     *,
     notices: Mapping[str, Sequence[tuple[str, str]]] | None = None,
     deprecated: Collection[str] = (),
+    index_missing: Collection[str] = (),
 ) -> list[str]:
     """Return where the store's plans of the queries break the rules (none: they pass).
 
@@ -371,7 +397,9 @@ def plan_problems(
     yet, so its scan is no refusal (``missing_indexes`` notes it); None: unknown, all count.
     ``notices`` maps a query text to the (code, text) notifications of its plan: one whose code is
     in ``deprecated`` refuses the query and quotes the replacement the store names; any other
-    notification (a missing label on an empty store, ...) is no problem.
+    notification (a missing label on an empty store, ...) is no problem. An error line with a
+    code in ``index_missing`` on a designed index the store lacks is no refusal either
+    (``missing_indexes`` notes it); on an index the design does not declare it stays one.
     """
     indexed = [(o, p) for o, p in designed_indexes(doc) if live is None or (o, p) in set(live)]
     found: list[str] = []
@@ -386,6 +414,8 @@ def plan_problems(
             if code in deprecated
         ]
         if isinstance(plan, str):
+            if _designed_missing(doc, q, plan, index_missing, live):
+                continue
             found.append(f"{where}: the store does not parse it: {plan}")
             continue
         for kind, details in plan:

@@ -76,6 +76,7 @@ def _design(
             inventory.live_indexes(cfg, os.environ),
             notices=notices,
             deprecated=store.deprecated,
+            index_missing=store.index_missing,
         )
     return found
 

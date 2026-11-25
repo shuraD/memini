@@ -177,6 +177,9 @@ class Store:
     notice_code: str = "code"  # the field of a notification holding its status code
     notice_text: str = "description"  # the field of a notification holding its text
     deprecated: tuple[str, ...] = ()  # notification codes meaning a query uses a deprecated call
+    index_missing: tuple[
+        str, ...
+    ] = ()  # error status codes meaning the query names a missing index
     quiet_loggers: tuple[str, ...] = ()  # driver loggers silenced (errors only) during a plan check
     index_query: str = ""  # read-only query returning rows of labelsOrTypes, properties (lists)
 
@@ -645,6 +648,7 @@ def _inventory(repo: Path, raw: Mapping[str, Any]) -> Inventory:
                 notice_code=str(st.get("notice_code", "code")),
                 notice_text=str(st.get("notice_text", "description")),
                 deprecated=_strs(st, "deprecated"),
+                index_missing=_strs(st, "index_missing"),
                 quiet_loggers=_strs(st, "quiet_loggers"),
                 index_query=str(st.get("index_query", "")),
             )

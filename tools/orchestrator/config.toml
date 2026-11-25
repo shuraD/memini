@@ -457,6 +457,9 @@ notice_code = "gql_status"
 notice_text = "status_description"
 deprecated = ["01N00", "01N01", "01N02"]
 quiet_loggers = ["neo4j.notifications"]
+# a plan error with one of these status codes says the query names an index the store lacks: when
+# the design declares that index it is a note to create it, not a parse refusal
+index_missing = ["Neo.ClientError.Schema.IndexNotFound"]
 # the indexes the live store has: rows of labelsOrTypes and properties (a designed index the
 # store lacks is a note to create it, not a plan refusal)
 index_query = "SHOW INDEXES YIELD labelsOrTypes, properties"
