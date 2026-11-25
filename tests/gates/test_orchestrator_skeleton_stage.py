@@ -75,6 +75,12 @@ DESIGN = (
     "\n| Node | Description | Queries |\n|---|---|---|\n| Entity | a thing | Q1, Q2 |\n"
     "\n| Relationship | From -> To | Description | Queries |\n|---|---|---|---|\n"
     "| LINKS | Entity -> Entity | a link | Q1 |\n"
+    "\n| Item | Modeled as | Alternatives considered | Why this one (the queries that need it) "
+    "| Cost space | Cost speed |\n|---|---|---|---|---|---|\n"
+    "| Entity | node | a property on the callers, changes Q1 | Q1 and Q2 read and write it "
+    "| O(n) | O(1) |\n"
+    "| LINKS | relationship | a property holding an id, changes Q1 | Q1 traverses it "
+    "| O(n) | O(1) |\n"
     "\n| Owner | Property | Written by | Read by | Index | Verdict |\n|---|---|---|---|---|---|\n"
     "| Entity | name | Q2 | Q1 | no: small | KEEP |\n"
 )
