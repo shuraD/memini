@@ -793,7 +793,7 @@ def _before_draft(cfg: Config, move: moves.Move, scope: str, cards: Sequence[str
         state.ops_log(cfg, move["task"], "skeleton_step_waiting", text, next=before[0])
         return text
     if left := run_steps(cfg, scope, cards, before):
-        found = "; ".join(left)[:1500]
+        found = "; ".join(left)
         vprnd._escalate(cfg, {**move, "text": f"the pre-steps of {scope} fail: {found}"})
         return f"check failed: {found}"
     return ""
@@ -864,7 +864,7 @@ def draft(cfg: Config, move: moves.Move) -> str:
     steps = {"steps": move["payload"]["steps"]} if move["payload"].get("steps") else {}
     owned = [p for p in problems if skeleton.OWNED in p]
     if owned and _rounds(cfg, who) < cfg.max_rounds - 1:  # the steps cannot fix these
-        text = "the later steps cannot fix these, fix the skeleton: " + "; ".join(owned)[:1500]
+        text = "the later steps cannot fix these, fix the skeleton: " + "; ".join(owned)
         state.ops_log(cfg, who, "skeleton_findings", text, round=_rounds(cfg, who) + 1)
         sent = moves.post(
             cfg,
@@ -883,7 +883,7 @@ def draft(cfg: Config, move: moves.Move) -> str:
         if not problems:
             return f"sent back to {sk.author}: {text}"
     if problems:
-        found = "; ".join(problems)[:1500]
+        found = "; ".join(problems)
         vprnd._escalate(cfg, {**move, "text": f"the skeleton of {scope} fails its check: {found}"})
         return f"check failed: {found}"
     sent = moves.post(
@@ -989,7 +989,7 @@ def review(cfg: Config, move: moves.Move) -> str:
             "--words '<your dated words>' --ticket <id> --file <path>.",
         )
         return "ok"
-    text = "; ".join(findings)[:1500]
+    text = "; ".join(findings)
     automatic = _rounds(cfg, who)  # the automatic rounds since a person last spoke
     state.ops_log(cfg, who, "skeleton_findings", text, round=automatic + 1)
     if automatic >= cfg.max_rounds - 1:
