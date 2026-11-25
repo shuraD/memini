@@ -153,6 +153,20 @@ def outside(cfg: Config, doc: Path) -> dict[str, Any]:
     return skeleton.outside_args(doc, cfg.skeleton.outside_code_section, source(cfg.repo, "HEAD"))
 
 
+def outside_hint(cfg: Config, problems: Sequence[str]) -> str:
+    """Return the rule for cards served by a non-code file when a card has no function ("": none).
+
+    It is added to the feedback of a revision, never to the check's problems.
+    """
+    title = cfg.skeleton.outside_code_section
+    if not title or not any(p.endswith(" has no function") for p in problems):
+        return ""
+    return (
+        f"\nA card served by a non-code file (deployment, config) goes in the section {title!r} "
+        "with its file (| Card | File | Why |), never onto a function row."
+    )
+
+
 def digest(cfg: Config, scope: str) -> str:
     """Return the content hash of the scope's skeleton document."""
     return hashlib.sha256(cfg.skeleton.doc(KIND, scope).read_bytes()).hexdigest()
@@ -433,14 +447,7 @@ def check(
         return rows, None, [*problems, str(exc)]
     report.problems[:0] = bad
     differs = skeleton.compare(rows, source(cfg.repo, cfg.main_branch))
-    problems += [
-        f"card {c} has no function: a card served by a non-code file (deployment, config) goes "
-        f"in the section {sk.outside_code_section!r} with its file (| Card | File | Why |), "
-        "never onto a function row"
-        if sk.outside_code_section
-        else f"card {c} has no function"
-        for c in report.missing
-    ]
+    problems += [f"card {c} has no function" for c in report.missing]
     problems += report.problems
     evidence = card_evidence(cfg, scope, cards)
     problems += method_problems(
@@ -884,6 +891,7 @@ def draft(cfg: Config, move: moves.Move) -> str:
         if sk.doc(KIND, scope).is_file():  # a revision starts from the current check output
             now = check(cfg, scope, cards, documents=alone)[2]
             feedback += "\nThe machine check now:\n- " + ("\n- ".join(now) or "passes")
+            feedback += outside_hint(cfg, now)
         for attempt in (1, 2):  # one automatic revision, like the spec stage's one retry
             ran = _run(cfg, scope, cards, feedback, move_id=move["id"])
             rows, report, problems = check(cfg, scope, cards, documents=alone)
@@ -904,6 +912,7 @@ def draft(cfg: Config, move: moves.Move) -> str:
             if not problems:
                 break
             feedback = "Fix only these problems:\n- " + "\n- ".join(problems)
+            feedback += outside_hint(cfg, problems)
         if sk.steps:  # the skeleton is the first step of the stats summary
             stats(cfg, scope, cards)
         if not problems and sk.steps and auto(cfg, move):
