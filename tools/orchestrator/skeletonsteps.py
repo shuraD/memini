@@ -19,7 +19,15 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-from tools.orchestrator import engine, flowmerge, layout, reviewdocs, schemausage, skeleton
+from tools.orchestrator import (
+    engine,
+    flowmerge,
+    layout,
+    reviewdocs,
+    schemadesign,
+    schemausage,
+    skeleton,
+)
 from tools.orchestrator.config import Config
 
 LATER_STEPS = "rules_later_steps"  # what the skeleton run is told when later steps write the rest
@@ -40,6 +48,13 @@ def _schema(
 ) -> list[str]:
     del doc  # the census names it
     return schemausage.problems(cfg, scope, rows, known)
+
+
+def _design(
+    cfg: Config, scope: str, doc: Path, rows: Sequence[skeleton.Row], known: set[str]
+) -> list[str]:
+    del known
+    return schemadesign.problems(doc, rows, flow_document(cfg, scope))
 
 
 def _library(
@@ -77,6 +92,7 @@ MACHINE: dict[str, Callable[[Config, str, Sequence[str]], None]] = {"schema-cens
 # the machine checks of a document, by the name a step's ``check`` gives
 CHECKS: dict[str, Check] = {
     "schema": _schema,
+    "schema-design": _design,
     "library": _library,
     "reuse": _reuse,
     FLOW: _flow,

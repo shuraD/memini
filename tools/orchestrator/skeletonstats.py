@@ -34,6 +34,7 @@ from tools.orchestrator import (
     flowmerge,
     inventory,
     reviewdocs,
+    schemadesign,
     schemausage,
     skeleton,
     skeletonsteps,
@@ -127,6 +128,8 @@ def _schema_rows(doc: Path) -> list[tuple[str, str, int]]:
 
 
 def _schema(doc: Path) -> Counts:
+    if schemadesign.is_design(doc):  # the schema design document: no item rows
+        return schemadesign.counts(doc)
     rows = _schema_rows(doc)
     verdicts = Counter(v for _, v, _ in rows if v)
     return {"Schema item rows": len(rows)} | {f"Schema verdict {v}": n for v, n in verdicts.items()}
@@ -220,6 +223,8 @@ def label_table(cfg: Config, scope: str, compare: Path | None) -> tuple[list[str
     doc = sk.doc("schema", scope)
     base_doc = compare / doc.name if compare else None
     if not doc.is_file() and not (base_doc and base_doc.is_file()):
+        return [], {}, {}
+    if schemadesign.is_design(doc):  # its numbers are counts; it has no per-label item table
         return [], {}, {}
     kept = schemausage.load(cfg, scope)
     mine = per_label(doc, census=kept[0] if kept else None)

@@ -1224,6 +1224,7 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     sc = add("schema-census", "list every stored item of a scope into its schema document")
     sc.add_argument("scope")
     for name, text in (
+        ("schema-design", "design the schema from the top callers' queries (one run)"),
         ("schema-review", "fill the schema document's purpose, card and reader kind (one run)"),
         ("library-review", "write the library usage review of a scope's skeleton (one run)"),
         ("reuse-review", "write the reuse review of a scope's skeleton (one run)"),
@@ -1309,6 +1310,7 @@ _COMMANDS = {
     "skeleton-draft": _cmd_skeleton_draft,
     "schema-census": _cmd_schema_census,
     "schema-check": _cmd_schema_check,
+    "schema-design": _cmd_step,
     "schema-review": _cmd_step,
     "library-review": _cmd_step,
     "reuse-review": _cmd_step,
