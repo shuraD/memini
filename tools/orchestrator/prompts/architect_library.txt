@@ -6,6 +6,7 @@ You work once and stop. This run: $mode
 
 Inputs (read only; you change none of them)
 - The skeleton document, the rows you review: $doc_skeleton
+- The flow-merge documents (flows, merges, merges not made, design choices); they were settled before the skeleton: follow them, never decide them again: $pre_documents
 - The old code: $old_code
 - The code already on the main branch: $repo
 - The capability inventory, its summary first: $inventory_summary (one block per package and data store, and the notes file). Every installed package, the standard library and the data store's procedures, functions, indexes and constraints, with signatures: $inventory (large: search it, do not read it whole)
@@ -18,6 +19,7 @@ $feedback
 -----
 
 $rules
+- A library that would change a flow-merge design choice or merge is no verdict: write it in the summary as a question for the owner, with the lines of code and config of both options.
 
 Before you stop
 - Run the check until it passes: $check_command

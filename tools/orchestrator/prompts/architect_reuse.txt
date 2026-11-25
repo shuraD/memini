@@ -6,6 +6,7 @@ You work once and stop. This run: $mode
 
 Inputs (read only; you change none of them)
 - The skeleton document, the rows you review: $doc_skeleton
+- The flow-merge documents (flows, merges, merges not made, design choices); they were settled before the skeleton: follow them, never decide them again: $pre_documents
 - The old code: $old_code
 - The code already on the main branch: $repo
 - The capability inventory, its summary first: $inventory_summary; the whole inventory: $inventory (large: search it, do not read it whole)
@@ -22,6 +23,7 @@ $feedback
 -----
 
 $rules
+- The flow-merge merges are settled: never propose them again. Two steps the flow-merge document lists in | Steps | Why not | stay apart: a finding whose rows implement both is refused; when you doubt that choice, ask the owner in the summary. Judge the skeleton's extra merges (its | Steps | Merged into row | Why | table) in the summary: useful or not, and why.
 
 Before you stop
 - Run the check until it passes: $check_command

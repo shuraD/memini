@@ -96,6 +96,14 @@ def library_problems(cfg: Config, doc: Path, rows: Sequence[skeleton.Row]) -> li
     return found
 
 
+def findings(doc: Path) -> list[tuple[str, list[str]]]:
+    """Return each finding of the reuse review ``doc`` with the row ids its Rows cell names."""
+    if not doc.is_file():
+        return []
+    named = (_cells(c, len(FINDINGS)) for c in skeleton.table(doc, FINDINGS))
+    return [(c[0], [t for t in re.split(r"[,\s]+", c[2]) if t]) for c in named]
+
+
 def reuse_problems(cfg: Config, doc: Path, rows: Sequence[skeleton.Row]) -> list[str]:
     """Return where the reuse review breaks its rules (none: it passes)."""
     del cfg

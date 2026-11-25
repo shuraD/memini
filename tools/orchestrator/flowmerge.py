@@ -18,6 +18,8 @@ The skeleton follows the document (owner 2026-11-24, ``skeleton_problems``): a s
 names the steps it implements at the start of its Note (``step <id>``); helpers and interface
 wrappers inherit them (``per_step``). Every step has a row, a design choice is not decided again,
 and a row implementing two steps is an extra merge the skeleton lists in ``EXTRA`` with its why.
+The reuse review follows it too (``reuse_problems``): a finding never joins two steps the
+document keeps apart in ``NOT_MERGED``.
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ DESIGN = (
 )
 _NONE = ("", "-")
 MIN_OPTIONS = 2  # a design choice compares this many options at least
+A_MERGE = 2  # a finding merges kept-apart steps when its rows implement this many of them
 
 
 def _ids(cell: str) -> list[str]:
@@ -313,3 +316,26 @@ def skeleton_problems(doc: Path, skeleton_doc: Path, rows: Sequence[skeleton.Row
         for name, pick in _picked(skeleton_doc).items()
         if name in theirs and pick.casefold() != theirs[name].casefold()
     ]
+
+
+def reuse_problems(
+    doc: Path, found: Sequence[tuple[str, Sequence[str]]], rows: Sequence[skeleton.Row]
+) -> list[str]:
+    """Return the reuse findings that merge steps the flow-merge document ``doc`` kept apart.
+
+    ``found`` holds each finding with the row ids it names. A finding is refused when its rows
+    implement (their own ``step <id>`` Notes) two steps that one row of ``NOT_MERGED`` lists.
+    """
+    apart = [set(_ids(c[0])) for c in skeleton.table(doc, NOT_MERGED)] if doc.is_file() else []
+    by_id = {r.id: row_steps(r) for r in rows if r.id}
+    problems_found: list[str] = []
+    for finding, ids in found:
+        mine = {s for i in ids for s in by_id.get(i, [])}
+        problems_found += [
+            f"finding {finding}: merges steps {', '.join(sorted(kept & mine))}, which the "
+            f"flow-merge document keeps apart (| {' | '.join(NOT_MERGED)} |): drop it, or ask "
+            "the owner in the summary"
+            for kept in apart
+            if len(kept & mine) >= A_MERGE
+        ]
+    return problems_found

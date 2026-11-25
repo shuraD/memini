@@ -6,6 +6,7 @@ You work once and stop. This run: $mode
 
 Inputs (read only; you change none of them)
 - The skeleton document; its Reads and Writes columns say which row reads and writes each item: $doc_skeleton
+- The flow-merge documents (flows, merges, merges not made, design choices); they were settled before the skeleton: follow them, never decide them again: $pre_documents
 - The Version file (which card line is built in which version): $version_file
 - The cards, one folder per squad: $cards_dir
 - The old code: $old_code
@@ -22,7 +23,7 @@ The table between the schema-census markers, one row per item:
 | Item | Source | What it is for | Card | Old reader / writer | New reader | New writer | Reader kind | Verdict |
 - You fill only three cells of each row: What it is for, Card, Reader kind. Item, Source, Old reader / writer, New reader, New writer and Verdict are the machine's: it writes them again after your run.
 - Never drop, merge or split a row: one row per item, one item per Item cell. The machine refuses a table whose items differ from its census. Only old-code items used inside the old files and functions the scope's card evidence cites are rows; a census note counts the others. A row old-only:<label> is the machine's group of the items only the old code knows for one label (they are listed in its Old reader / writer cell and in the census list); an item <label>.* records an old write of properties chosen at run time (SET x += $map).
-- What it is for: one plain sentence, what the item does for a flow, with its evidence (the old-code file and line, or the card).
+- What it is for: one plain sentence, what the item does for a flow, with its evidence (the old-code file and line, or the card); name the flow-merge step that reads or writes it (step <id>).
 - Card: the id of the card line of this scope that needs the item, or a ticket id; when only an open owner decision can settle it, its id (D-<n>): the verdict is then WAITING. A row without a card is refused.
 - Reader kind of the new readers: decides (it changes what the flow does), answers (it is in what the flow returns), or reports (it only counts or prints the item). Write - when there is no new reader.
 - The machine's verdict follows: a decides or answers reader KEEPs the item; readers that only report, or none, PROPOSE REMOVE; an item the old code read that has no new reader is PROPOSE REMOVE + LOST READER, which asks for a reading functionality to be added or the removal approved; an item of the schema file no skeleton row reads or writes is UNDECLARED: the skeleton's author must declare it, you only list it as open.

@@ -52,8 +52,13 @@ def _library(
 def _reuse(
     cfg: Config, scope: str, doc: Path, rows: Sequence[skeleton.Row], known: set[str]
 ) -> list[str]:
-    del scope, known
-    return reviewdocs.reuse_problems(cfg, doc, rows)
+    del known
+    found = reviewdocs.reuse_problems(cfg, doc, rows)
+    flow = flow_document(cfg, scope)
+    if flow is None:
+        return found
+    kept = flowmerge.reuse_problems(flow, reviewdocs.findings(doc), rows)
+    return found + [f"{flow.name}: {p}" for p in kept]
 
 
 def _flow(
