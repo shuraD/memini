@@ -151,10 +151,16 @@ def evidence(cfg: Config, card_id: str) -> str:
         return ""
     text = path.read_text(encoding="utf-8")
     abbreviations = dict(_ABBREVIATION.findall(text))
+    column = cfg.evidence_column_index - 1  # no header row: the configured position
     for row in text.splitlines():
         cells = [c.strip() for c in row.strip().strip("|").split("|")]
-        if len(cells) >= 6 and cells[0] == card_id[1:]:  # noqa: PLR2004 — evidence is column 6
-            return _written_out(cells[5].replace("`", ""), abbreviations)
+        if row.lstrip().startswith("|") and cells[0] == "#":  # the header names the column
+            column = next(
+                (i for i, h in enumerate(cells) if h.lower().startswith(cfg.evidence_column)),
+                column,
+            )
+        elif len(cells) > column and cells[0] == card_id[1:]:
+            return _written_out(cells[column].replace("`", ""), abbreviations)
     return ""
 
 
