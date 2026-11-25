@@ -168,15 +168,4 @@ def review_doc(cfg: Config, move: moves.Move) -> str:
     if reasons:
         state.inbox_append(cfg, move["task"], "heavy card fix", 2, f"{move['text']} {reasons[0]}.")
         return json.dumps({"approved": False, "reason": "heavy: " + "; ".join(reasons)})
-    changed = docfix.apply(cfg, p["card"], p["new_text"], p["evidence"])
-    state.ops_log(
-        cfg,
-        move["task"],
-        "doc_fixed",
-        f"{p['card']}: {p['new_text']}",
-        files=[str(c) for c in changed],
-    )
-    drift = docfix.drift(cfg)
-    if drift:
-        state.inbox_append(cfg, move["task"], "card fix left a difference", 2, "; ".join(drift))
-    return json.dumps({"approved": not drift, "reason": "; ".join(drift)})
+    return docfix.apply_logged(cfg, move)

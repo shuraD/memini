@@ -9,9 +9,12 @@ whose text differs between the squad card and ``VERSIONS.md``.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import shutil
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 from tools.orchestrator import enqueue, moves, state
@@ -164,12 +167,84 @@ def post(
     )  # fmt: skip
 
 
+def apply_logged(cfg: Config, move: moves.Move) -> str:
+    """Apply the move's card fix to every document, log ``doc_fixed``, check the drift.
+
+    Shared by vp-rnd's approval and the owner's fast path. Returns the review answer JSON;
+    a difference left between the documents goes to the owner inbox and is not approved.
+    """
+    p = move["payload"]
+    changed = apply(cfg, p["card"], p["new_text"], p["evidence"])
+    state.ops_log(
+        cfg,
+        move["task"],
+        "doc_fixed",
+        f"{p['card']}: {p['new_text']}",
+        files=[str(c) for c in changed],
+    )
+    left = drift(cfg)
+    if left:
+        state.inbox_append(cfg, move["task"], "card fix left a difference", 2, "; ".join(left))
+    return json.dumps({"approved": not left, "reason": "; ".join(left)})
+
+
+def _sums(folder: Path, names: Sequence[str]) -> None:
+    lines = [f"{hashlib.sha256((folder / n).read_bytes()).hexdigest()}  {n}" for n in names]
+    (folder / "SHA256SUMS").write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+
+
+def _would_change(cfg: Config, card: str) -> list[Path]:
+    """Return the files :func:`apply` would write for ``card`` (a dry run on copies)."""
+    docs = cfg.cards_dir.parent
+    table = docs / "capabilities" / f"{enqueue.CAPABILITY_FILES[card[0]]}.md"
+    return [
+        p
+        for p in (*cfg.cards_dir.glob("*/CARD.md"), cfg.version_file, table)
+        if p.exists()
+        and re.search(
+            rf"^\|\s*{re.escape(card if p != table else card[1:])}\s*\|",
+            p.read_text(encoding="utf-8"),
+            re.MULTILINE,
+        )
+    ]
+
+
+def apply_owner(cfg: Config, move: moves.Move) -> str:
+    """Apply the owner's card fix at once, with before/after copies of the files it changes.
+
+    Copies of every file that holds the card go to ``doc_fix_history/<card>-<UTC>/before``
+    before anything is written; the files that changed go to ``.../after``; both folders get a
+    ``SHA256SUMS``. Then the shared apply, log and drift check run.
+    """
+    p = move["payload"]
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    root = cfg.doc_fix_history / f"{p['card']}-{stamp}"
+    before, after = root / "before", root / "after"
+    before.mkdir(parents=True)
+    after.mkdir()
+    named = {f"{i}-{f.name}": f for i, f in enumerate(_would_change(cfg, p["card"]))}
+    for name, src in named.items():
+        shutil.copy2(src, before / name)
+    (root / "PATHS.txt").write_text(
+        "".join(f"{n}\t{f}\n" for n, f in named.items()), encoding="utf-8"
+    )
+    _sums(before, list(named))
+    answer = apply_logged(cfg, move)
+    for name, src in named.items():
+        shutil.copy2(src, after / name)
+    _sums(after, list(named))
+    return answer
+
+
 def review(cfg: Config, move: moves.Move) -> str:
-    """Planner: list every place that must change and pass the proposal to vp-rnd."""
+    """Planner: list every place that must change; vp-rnd decides (the owner's fix is applied)."""
     p = move["payload"]
     found = places(cfg, p["card"])
     if not found:
         return json.dumps({"approved": False, "reason": f"{p['card']} is in no document"})
+    if cfg.owner_role and move["from"] == cfg.owner_role:
+        state.ops_log(cfg, move["task"], "doc_fix_owner", f"{p['card']}: places {'; '.join(found)}")
+        return apply_owner(cfg, move)
     moves.post(
         cfg, move["task"], sender="planner", to="vp-rnd", kind="doc_review",
         text=f"{move['text']} Places to update: {'; '.join(found)}.",

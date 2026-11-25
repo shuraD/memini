@@ -320,6 +320,8 @@ class Config:
     sandbox_neo4j_uri: str = ""
     sandbox_neo4j_user: str = ""
     test_review: bool = False
+    owner_role: str = ""  # the sender name of the owner's own proposals (a doc fix of the owner)
+    doc_fix_history: Path = Path()  # before/after copies of every owner doc fix
     graph_name_paths: tuple[str, ...] = ()
     docstring_paths: tuple[str, ...] = ()
     nonproduction_patterns: tuple[str, ...] = ()
@@ -874,6 +876,8 @@ def load_config(
         code_queues=code_queues,
         roles=roles,
         plan_max_waves=int(raw.get("plan_max_waves", 4)),
+        owner_role=str(raw.get("owner_role", "")),
+        doc_fix_history=paths["state_dir"] / str(raw.get("doc_fix_history", "doc-fix-history")),
         qa_gate_checks={
             str(k): tuple(str(a) for a in v) for k, v in raw.get("qa_gate_checks", {}).items()
         },

@@ -212,6 +212,10 @@ standing_reissue_words = "Owner 2026-11-20: 'if we see the same fixes in the sam
 # rounds per slice: round 1 is the first run, every further round is one automatic reissue; when
 # a slice would start round max_rounds + 1 the pipeline stops and waits for the owner
 max_rounds = 2
+# the sender name of the owner's own proposals; a doc fix from this sender is applied at once
+# (after the Planner lists every place), backed up under doc_fix_history (relative to state_dir)
+owner_role = "owner"
+doc_fix_history = "doc-fix-history"
 gate_timeout_s = 1800
 max_budget_usd = "3"
 # a test gate whose output matches this fails: zero skips
