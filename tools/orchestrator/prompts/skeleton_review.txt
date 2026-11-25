@@ -22,5 +22,6 @@ $rows
 
 Answer "ok" when every function fits its cards. Otherwise give the findings: one line each, the row id, the card id, what does not match. A card listed in the section of cards served outside the code is judged by its file (deployment, config), never by a function.
 When unsure about a row, it is a finding.
+Go through every row in order and check it against every card line it names before you answer; list every finding you find in this one answer, not only the first few - each further review round costs a full rerun of the later steps.
 Answer with exactly one JSON object and nothing else:
 {"verdict": "ok" or "findings", "findings": ["<row id> <card id>: <what does not match>", ...]}
