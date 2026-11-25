@@ -428,7 +428,11 @@ def _cmd_skeleton_check(cfg: config.Config, args: argparse.Namespace) -> int:
     squads = {c.id: c.squad for c in enqueue.cards(cfg).values()}
     cards = [c for c in args.cards.split(",") if c]  # a feature: these cards are the scope
     report = skeleton.check(
-        rows, args.version, skeletonstage._versions(cfg, args.version, cards), squads
+        rows,
+        args.version,
+        skeletonstage._versions(cfg, args.version, cards),
+        squads,
+        **skeletonstage.outside(cfg, doc),
     )
     report.problems[:0] = bad
     flows = skeletonsteps.flows(cfg, args.version)

@@ -100,7 +100,13 @@ def flow_brief(
     rows, bad = skeleton.read(doc)
     versions = docfix.versions(cfg)
     squads = {c.id: c.squad for c in enqueue.cards(cfg).values()}
-    report = skeleton.check(rows, version, versions, squads)
+
+    def read(file: str) -> str | None:
+        res = gitops.git(cfg.repo, "show", f"HEAD:{file}", check=False)
+        return res.stdout if res.returncode == 0 else None
+
+    outside = skeleton.outside_args(doc, cfg.skeleton.outside_code_section, read)
+    report = skeleton.check(rows, version, versions, squads, **outside)
     if bad or not report.ok:
         found = [*bad, *report.problems, *(f"card {c} has no function" for c in report.missing)]
         msg = f"the skeleton document {doc} has problems: " + "; ".join(found)

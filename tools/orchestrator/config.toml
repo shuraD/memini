@@ -276,6 +276,8 @@ interface_groups = { MCP = ["tool", "resource"] }
 # or a card of its row names one: the card's old-code evidence first cites one of these
 # functions, or its line matches interface_words. A card naming a plain function is a core row.
 entry_functions = ["main"]
+# the section (table | Card | File | Why |) of cards served by a non-code file that exists in the code
+outside_code_section = "Cards served outside the code"
 interface_words = '(?i)\b(command|CLI|tool|script|console|REPL|server|API|endpoint|benchmark|migration|setup step)\b'
 # a reference written by hand (skeleton-stats --compare) gives its own schema verdicts; the
 # per-label table counts each as this verdict (ADD-READER: the skeleton gives it a reader)

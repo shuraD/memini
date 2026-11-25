@@ -37,6 +37,7 @@ import re
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 HEADER = ("File", "Function", "Signature", "Cards", "Top caller", "Note")
 HEADER_IDS = ("Id", *HEADER[:5], "Used by", "Note")
@@ -312,14 +313,46 @@ def served(rows: Sequence[Row]) -> list[set[str]]:
     return inherited(rows, [r.cards for r in rows], lambda r: r.used_by)
 
 
+def outside_table(path: Path, title: str) -> list[tuple[str, str]]:
+    """Return the (card, file) pairs of the ``| Card | File | Why |`` table under ``title``.
+
+    The section starts at the heading line that contains ``title`` and ends at the next heading.
+    """
+    pairs: list[tuple[str, str]] = []
+    inside = False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.lstrip().startswith("#"):
+            inside = bool(title) and title.casefold() in line.casefold()
+        elif inside and line.lstrip().startswith("|"):
+            cells = _cells(line)
+            if len(cells) >= 2 and not _rule(cells) and cells[0].casefold() != "card":  # noqa: PLR2004
+                pairs.append((cells[0], cells[1]))
+    return pairs
+
+
+def outside_args(doc: Path, title: str, read: Callable[[str], str | None]) -> dict[str, Any]:
+    """Return the ``check`` arguments for the section ``title`` of ``doc`` (``read``: file text)."""
+    if not title or not doc.is_file():
+        return {}
+    return {"outside": outside_table(doc, title), "exists": lambda f: read(f) is not None}
+
+
 def check(
-    rows: Sequence[Row], version: str, versions: Mapping[str, str], squads: Mapping[str, str]
+    rows: Sequence[Row],
+    version: str,
+    versions: Mapping[str, str],
+    squads: Mapping[str, str],
+    *,
+    outside: Sequence[tuple[str, str]] = (),
+    exists: Callable[[str], bool] = lambda _file: False,
 ) -> Report:
     """Compare the rows with the cards of ``version``.
 
     ``versions`` maps every card that is to be built to its version; ``squads`` maps a card to
     its squad (a card without one is counted under ``-``). A row with an id serves a
     functionality: a card of its own or one inherited through Used by (``served``).
+    ``outside`` lists (card, file) of cards served by a non-code file (deployment, config): such
+    a card is served when ``exists(file)`` and no function row maps it, else it is a problem.
     """
     wanted = [c for c, v in versions.items() if v == version]
     if not wanted:
@@ -334,6 +367,19 @@ def check(
     ]
     ids = {r.id for r in rows if r.id}
     mapped = {c for r in rows for c in r.cards}
+    listed: set[str] = set()
+    for card, file in outside:
+        if card in mapped:
+            report.problems.append(
+                f"card {card} is listed as served by {file} and mapped to a function"
+            )
+        elif not exists(file):
+            report.problems.append(
+                f"card {card}: its file {file} does not exist in the code at HEAD"
+            )
+        else:
+            listed.add(card)
+    mapped |= listed
     for card in wanted:
         squad = squads.get(card, "-")
         cards, done = report.counts.get(squad, (0, 0))

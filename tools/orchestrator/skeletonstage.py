@@ -30,6 +30,7 @@ import time
 from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from tools.orchestrator import (
     cypherscan,
@@ -141,6 +142,15 @@ def source(repo: Path, rev: str) -> Callable[[str], str | None]:
         return res.stdout if res.returncode == 0 else None
 
     return read
+
+
+def outside(cfg: Config, doc: Path) -> dict[str, Any]:
+    """Return the ``skeleton.check`` arguments for the cards served outside the code.
+
+    The section is ``[skeleton] outside_code_section``; a file counts when it exists in the code
+    repository at HEAD. Empty setting: no section is read.
+    """
+    return skeleton.outside_args(doc, cfg.skeleton.outside_code_section, source(cfg.repo, "HEAD"))
 
 
 def digest(cfg: Config, scope: str) -> str:
@@ -416,12 +426,21 @@ def check(
     rows, bad = skeleton.read(sk.doc(KIND, scope))
     squads = {c.id: c.squad for c in enqueue.cards(cfg).values()}
     try:
-        report = skeleton.check(rows, scope, _versions(cfg, scope, cards), squads)
+        report = skeleton.check(
+            rows, scope, _versions(cfg, scope, cards), squads, **outside(cfg, sk.doc(KIND, scope))
+        )
     except ValueError as exc:
         return rows, None, [*problems, str(exc)]
     report.problems[:0] = bad
     differs = skeleton.compare(rows, source(cfg.repo, cfg.main_branch))
-    problems += [f"card {c} has no function" for c in report.missing]
+    problems += [
+        f"card {c} has no function: a card served by a non-code file (deployment, config) goes "
+        f"in the section {sk.outside_code_section!r} with its file (| Card | File | Why |), "
+        "never onto a function row"
+        if sk.outside_code_section
+        else f"card {c} has no function"
+        for c in report.missing
+    ]
     problems += report.problems
     evidence = card_evidence(cfg, scope, cards)
     problems += method_problems(

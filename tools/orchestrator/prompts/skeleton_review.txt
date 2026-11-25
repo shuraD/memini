@@ -20,6 +20,7 @@ The function rows of the skeleton (id, file, function, signature, cards, note):
 $rows
 -----
 
-Answer "ok" when every function fits its cards. Otherwise give the findings: one line each, the row id, the card id, what does not match. When unsure about a row, it is a finding.
+Answer "ok" when every function fits its cards. Otherwise give the findings: one line each, the row id, the card id, what does not match. A card listed in the section of cards served outside the code is judged by its file (deployment, config), never by a function.
+When unsure about a row, it is a finding.
 Answer with exactly one JSON object and nothing else:
 {"verdict": "ok" or "findings", "findings": ["<row id> <card id>: <what does not match>", ...]}

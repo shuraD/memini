@@ -148,6 +148,8 @@ class Skeleton:
     # functions, or its line matches interface_words (a regex; empty: never)
     entry_functions: tuple[str, ...] = ()
     interface_words: str = ""
+    # title of the skeleton section (| Card | File | Why |) of cards served by a non-code file
+    outside_code_section: str = ""
     # the function (by name) every top caller opens the data store through; the schema design's
     # coverage check counts a top caller as reaching the store only through it (empty: any row)
     store_gateway: str = ""
@@ -617,6 +619,7 @@ def _skeleton(
         },
         entry_functions=_strs(raw, "entry_functions"),
         interface_words=str(raw.get("interface_words", "")),
+        outside_code_section=str(raw.get("outside_code_section", "")),
         store_gateway=str(raw.get("store_gateway", "")),
         reference_verdicts={str(k): str(v) for k, v in raw.get("reference_verdicts", {}).items()},
     )
