@@ -6,6 +6,8 @@ V=.venv/bin
 echo "▶ format";  $V/ruff format --check .
 echo "▶ lint";    $V/ruff check .
 echo "▶ types";   $V/mypy
+# no hard-coding (owner 2026-11-25): added lines of the staged diff only; values the config defines
+echo "▶ no hard-coding"; $V/python -m tools.ci.no_hardcoding --staged
 # tiers (owner 2026-11-12): sanity only per commit; the full suite runs in CI before merge
 # -P (safe-path): nothing in the working directory can stand in for pytest (B-foundation-016)
 echo "▶ sanity"; $V/python -P -m pytest tests/sanity -q -o addopts=

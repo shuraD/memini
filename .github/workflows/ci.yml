@@ -63,6 +63,10 @@ jobs:
         run: uv run ruff check .
       - name: Types
         run: uv run mypy
+      # owner 2026-11-25: a value the config defines is never a literal in code or prompt text;
+      # the added lines of the branch against its audit base (--all reports the legacy debt)
+      - name: "No hard-coding (added lines of the branch vs its base)"
+        run: uv run python -m tools.ci.no_hardcoding --base "$MEMINI_AUDIT_BASE"
       # B-foundation-016: pytest runs in safe-path mode and the step trusts the junit report,
       # not the exit code: every collected test must run and pass, and nothing else may run.
       # The gate itself also runs with -P, by path (it imports only the stdlib), so no root

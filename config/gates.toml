@@ -1,0 +1,28 @@
+# Settings of the repository gates (tools/ci). Read by tools/ci/no_hardcoding.py.
+#
+# no_hardcoding (owner 2026-11-25: "put the rule in every code change to validate that it should
+# be without hard coding"). A value the project defines in configuration must not appear as a
+# literal in code or prompt text. The forbidden words are DERIVED from the files named here
+# (never listed in the gate): the project name, the schema's labels, relationship types,
+# property names and allowed values, the store names and every string under the store tables,
+# the hosts and ports of the env examples. `words` adds more by hand.
+[gates.no_hardcoding]
+roots = ["src/", "tools/"]            # where code and prompt text live
+extensions = [".py", ".txt"]          # .py: string literals only; .txt: every line (prompts)
+# places where a configured value may be written down (a prefix, or a glob such as "**/fixtures/**")
+allow_paths = ["config/", "ledgers/", "docs/", "tests/", "deploy/", "tools/ci/"]
+project_files = ["pyproject.toml"]                      # [project] name
+schema_files = ["config/graph_schema.yaml"]             # nodes, relationships, properties, values
+store_config_files = ["tools/orchestrator/config.toml"]
+store_tables = ["inventory.stores"]                     # dotted tables: name = store, values = strings
+env_examples = [".env.example", "deploy/.env.example"]  # hosts and ports of KEY=URL lines
+# schema terms (labels, relationship types, properties, values) apply only where the schema is used
+schema_roots = ["src/"]
+# property names that are also plain words: counted only inside a store query string
+# (property names shorter than 5 characters are treated the same way)
+common_words = ["content", "summary", "status", "labels", "level", "order", "score", "description", "references"]
+# extra keywords that mark a string as a store query (the first words of the store's configured
+# queries are derived automatically)
+query_markers = ["MATCH", "MERGE", "RETURN", "WHERE", "UNWIND", "CREATE", "CALL", "WITH"]
+words = []                                              # extra forbidden words
+waiver = "OWNER-APPROVED-HARDCODE"                      # inline marker: `# OWNER-APPROVED-HARDCODE: <id>`
