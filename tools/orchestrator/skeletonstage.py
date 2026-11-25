@@ -65,6 +65,35 @@ def task(scope: str) -> str:
     return f"{KIND}-{scope}"
 
 
+class MoveClosedError(Exception):
+    """The move was cancelled or superseded while the author's agent ran: nothing more is done."""
+
+
+class AgentFailedError(RuntimeError):
+    """The author's agent run exited non-zero, so its documents are not a drafted round."""
+
+
+def _check_open(cfg: Config, move_id: str) -> None:
+    """Raise ``MoveClosedError`` when the move is no longer open (empty ``move_id``: no check)."""
+    if move_id and (status := moves.get(cfg, move_id)["status"]) != "open":
+        msg = f"{move_id} is {status}"
+        raise MoveClosedError(msg)
+
+
+def _ended(cfg: Config, move_id: str, code: int) -> list[str]:
+    """Judge a returned agent run: raise for a closed move or (a move's run) a bad exit.
+
+    Return the problem of a bad exit for a run a person started (no ``move_id``), else none.
+    """
+    _check_open(cfg, move_id)
+    if code == 0:
+        return []
+    msg = f"the agent run exited with code {code}"
+    if move_id:
+        raise AgentFailedError(msg)
+    return [msg]
+
+
 def auto(cfg: Config, move: moves.Move) -> bool:
     """Return True when the move's steps run on their own (its ``steps``, else the config)."""
     steps = move["payload"].get("steps")
@@ -472,8 +501,13 @@ def _run(
     step: str = KIND,
     *,
     mode: str = "",
+    move_id: str = "",
 ) -> list[str]:
     """Run the author's agent once for ``step``; return the problems of the run itself.
+
+    With ``move_id`` (the run belongs to a move) the move's status is read again once the agent
+    returns: a cancelled or superseded move raises ``MoveClosedError``, and a non-zero exit raises
+    ``AgentFailedError``; without it (a person runs the step) the exit shows as a problem.
 
     ``step`` is the skeleton draft or a later step with a prompt; ``mode`` forces the first
     draft (default: revise a document that exists). Every document the run may write is then
@@ -569,6 +603,8 @@ def _run(
     (run_dir / f"{n:02d}.log").write_text(
         f"exit {res.code}\ncost_usd {cost}\n{text}{res.stderr}", encoding="utf-8"
     )
+    if exited := _ended(cfg, move_id, res.code):
+        return exited
     value = skeletonsteps.fingerprint(cfg, skeletonsteps.prompt_files(cfg, step, PROMPT))
     for k in own:
         if docs[k].is_file():
@@ -584,7 +620,9 @@ def gate(cfg: Config, scope: str, cards: Sequence[str]) -> tuple[list[skeleton.R
     return rows, found + ([] if cfg.skeleton.steps else skeleton.rw_problems(rows))
 
 
-def run_step(cfg: Config, scope: str, cards: Sequence[str], step: str) -> list[str]:
+def run_step(
+    cfg: Config, scope: str, cards: Sequence[str], step: str, move_id: str = ""
+) -> list[str]:
     """Run one step around the skeleton draft alone; return its document's problems (none: ok).
 
     A later step runs only once the skeleton passes its own check with Reads and Writes
@@ -622,7 +660,7 @@ def run_step(cfg: Config, scope: str, cards: Sequence[str], step: str) -> list[s
         elif sk.doc(st.document, scope).is_file():
             now = skeletonsteps.problems(cfg, scope, rows, known, only=[step])
             feedback = "The machine check now:\n- " + ("\n- ".join(now) or "passes")
-        ran = _run(cfg, scope, cards, feedback, step, mode=mode)
+        ran = _run(cfg, scope, cards, feedback, step, mode=mode, move_id=move_id)
         if ran:
             return ran
         if st.check in skeletonsteps.AFTER:
@@ -731,16 +769,18 @@ def to_history(
     return dest
 
 
-def later_steps(cfg: Config, scope: str, cards: Sequence[str]) -> list[str]:
+def later_steps(cfg: Config, scope: str, cards: Sequence[str], move_id: str = "") -> list[str]:
     """Run the configured steps after the skeleton in order, then the whole stage check.
 
     Return every problem left (``run_steps``, then the check).
     """
-    left = run_steps(cfg, scope, cards, cfg.skeleton.steps)
+    left = run_steps(cfg, scope, cards, cfg.skeleton.steps, move_id)
     return list(dict.fromkeys([*check(cfg, scope, cards)[2], *left]))
 
 
-def run_steps(cfg: Config, scope: str, cards: Sequence[str], names: Sequence[str]) -> list[str]:
+def run_steps(
+    cfg: Config, scope: str, cards: Sequence[str], names: Sequence[str], move_id: str = ""
+) -> list[str]:
     """Run the steps ``names`` in order; return the problems their documents keep.
 
     A machine step runs once (its document may still lack the cells a later review fills); a
@@ -750,11 +790,11 @@ def run_steps(cfg: Config, scope: str, cards: Sequence[str], names: Sequence[str
     """
     left: list[str] = []
     for name in names:
-        found = run_step(cfg, scope, cards, name)
+        found = run_step(cfg, scope, cards, name, move_id)
         for _ in range(cfg.max_rounds - 1) if cfg.skeleton.step[name].prompt else ():
             if all(skeleton.OWNED in p for p in found):
                 break
-            again = run_step(cfg, scope, cards, name)
+            again = run_step(cfg, scope, cards, name, move_id)
             unchanged, found = again == found, again
             if unchanged:
                 break
@@ -792,7 +832,7 @@ def _before_draft(cfg: Config, move: moves.Move, scope: str, cards: Sequence[str
         text = f"the draft waits: run `{before[0]} {scope}`, then skeleton-draft {scope}"
         state.ops_log(cfg, move["task"], "skeleton_step_waiting", text, next=before[0])
         return text
-    if left := run_steps(cfg, scope, cards, before):
+    if left := run_steps(cfg, scope, cards, before, move["id"]):
         found = "; ".join(left)
         vprnd._escalate(cfg, {**move, "text": f"the pre-steps of {scope} fail: {found}"})
         return f"check failed: {found}"
@@ -826,7 +866,7 @@ def draft(cfg: Config, move: moves.Move) -> str:
             now = check(cfg, scope, cards, documents=alone)[2]
             feedback += "\nThe machine check now:\n- " + ("\n- ".join(now) or "passes")
         for attempt in (1, 2):  # one automatic revision, like the spec stage's one retry
-            ran = _run(cfg, scope, cards, feedback)
+            ran = _run(cfg, scope, cards, feedback, move_id=move["id"])
             rows, report, problems = check(cfg, scope, cards, documents=alone)
             problems = [*ran, *problems]
             state.ops_log(
@@ -848,7 +888,8 @@ def draft(cfg: Config, move: moves.Move) -> str:
         if sk.steps:  # the skeleton is the first step of the stats summary
             stats(cfg, scope, cards)
         if not problems and sk.steps and auto(cfg, move):
-            problems = later_steps(cfg, scope, cards)
+            problems = later_steps(cfg, scope, cards, move["id"])
+            _check_open(cfg, move["id"])
         elif not problems and sk.steps:  # the owner runs each step's command by hand
             state.ops_log(
                 cfg,
@@ -859,6 +900,10 @@ def draft(cfg: Config, move: moves.Move) -> str:
                 steps=list(sk.steps),
             )
             return f"drafted: {_size(rows)}; check ok; the review follows the last step"
+    except (
+        MoveClosedError
+    ) as exc:  # cancelled or superseded during a run: no log, no step, no review
+        return f"stopped: {exc}; nothing recorded"
     except Exception as exc:  # an open move would repeat the agent run every cycle
         problems = [f"the run failed ({type(exc).__name__}: {exc})"]
     steps = {"steps": move["payload"]["steps"]} if move["payload"].get("steps") else {}

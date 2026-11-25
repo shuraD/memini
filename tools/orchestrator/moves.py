@@ -227,7 +227,10 @@ def serve(
         for move in batch:
             if get(cfg, move["id"])["status"] != "open":
                 continue  # superseded while an earlier move of the batch ran
-            resolve(cfg, move["id"], handlers[move["kind"]](cfg, move), role)
+            result = handlers[move["kind"]](cfg, move)
+            if get(cfg, move["id"])["status"] == CANCELLED:
+                continue  # a person withdrew it while the handler ran: the cancel stays
+            resolve(cfg, move["id"], result, role)
             done += 1
         if once and not batch:
             return done
