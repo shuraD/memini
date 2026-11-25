@@ -263,3 +263,30 @@ def test_a_missing_label_notification_is_not_refused(tmp_path: Path) -> None:
     """Rule: a notification whose code is not in the deprecated list (01N50, missing label on
     an empty store) is no problem."""
     assert _notified(tmp_path, [("01N50", "the label Entity does not exist")]) == []
+
+
+# ------------------------------------------------------------ missing index error
+INDEX_MISSING = ("Neo.ClientError.Schema.IndexNotFound",)
+NOT_FOUND = (
+    "Neo.ClientError.Schema.IndexNotFound: There is no index named 'entityname' "
+    "(the index entityname does not exist)"
+)
+
+
+def _index_error(tmp_path: Path, *, prop: str) -> list[str]:
+    doc = tmp_path / "SCHEMA.md"
+    doc.write_text(doc_text(prop=prop))
+    return schemadesign.plan_problems(
+        doc, {Q2_TEXT: NOT_FOUND}, SCANS, PRODUCTS, set(), index_missing=INDEX_MISSING
+    )
+
+
+def test_an_index_not_found_error_on_a_designed_index_is_no_problem(tmp_path: Path) -> None:
+    """Rule: a plan error with an index_missing code on an index the design declares
+    (Index: yes on that label and property) the store lacks is the create-it note, no problem."""
+    assert _index_error(tmp_path, prop=IDX) == []
+
+
+def test_an_index_not_found_error_on_an_undeclared_index_is_refused(tmp_path: Path) -> None:
+    """Rule: the same error when the design does not declare that index stays a refusal."""
+    assert _has(_index_error(tmp_path, prop=NOIDX), "query Q2", "does not parse")
