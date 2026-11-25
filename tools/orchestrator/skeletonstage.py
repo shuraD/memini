@@ -905,11 +905,14 @@ def review_after_steps(cfg: Config, scope: str, step: str, found: Sequence[str])
     """Send the review once the last step run by hand passes; return the move id (None: not yet).
 
     Only for a draft whose steps run by hand (``auto`` false), after the last configured step
-    whose check passed, when the whole stage check passes.
+    whose check passed, when the whole stage check passes. An auto move that is still open sends
+    its review itself; once it is closed (done, escalated) a by-hand pass of the last step does.
     """
     sk = cfg.skeleton
     asked = _asked(cfg, task(scope), drop=(moves.CANCELLED, moves.SUPERSEDED))
-    if found or not asked or not sk.steps or step != sk.steps[-1] or auto(cfg, asked[-1]):
+    if found or not asked or not sk.steps or step != sk.steps[-1]:
+        return None
+    if auto(cfg, asked[-1]) and asked[-1]["status"] not in moves.FINISHED:
         return None
     cards = scope_cards(cfg, scope)
     rows, _, problems = check(cfg, scope, cards)
