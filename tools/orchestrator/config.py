@@ -275,6 +275,7 @@ class Config:
     ast_dunder_names: tuple[str, ...]
     import_allow: tuple[str, ...]
     forbidden_names: tuple[str, ...]
+    import_never: tuple[str, ...]
     dependency_modules: Mapping[str, str]
     local_coder_engines: tuple[str, ...]
     module_roots: Mapping[str, str]
@@ -831,6 +832,7 @@ def load_config(
         ast_dunder_names=_strs(raw, "ast_dunder_names"),
         import_allow=_strs(raw, "import_allow"),
         forbidden_names=_strs(raw, "forbidden_names"),
+        import_never=_strs(raw, "import_never"),
         dependency_modules={str(k): str(v) for k, v in raw.get("dependency_modules", {}).items()},
         local_coder_engines=_strs(raw, "local_coder_engines"),
         module_roots={str(k): str(v) for k, v in raw.get("module_roots", {}).items()},

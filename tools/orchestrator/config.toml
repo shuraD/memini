@@ -120,9 +120,23 @@ import_allow = [
   "sqlite3", "threading", "contextvars", "queue", "types", "concurrent.futures",
   "urllib.request", "urllib.error", "http.client", "email.utils",
   "ast", "html.parser",  # owner 2026-11-16: the old memini parsed Python and HTML with them (card I35, I37)
+  # owner 2026-11-26: argparse, asyncio, xml.etree for cards T95, T20, I37 (the approved
+  # skeleton's CLI handlers, async calls, XML parsing); asyncio in full, its process calls
+  # included ("async io should be allowed if it has not CVE currently ... it is not dangerous";
+  # CVE-2024-12254 is fixed in 3.12.9, we run 3.12.13); ElementInclude (loads outside files) stays
+  # in forbidden_names
+  "argparse", "asyncio", "xml.etree",
+]
+# owner 2026-11-26 ("subprocess, ctypes and pickle - these should be in block list"): modules
+# that run programs or arbitrary code; refused even if import_allow or a dependency names them,
+# and only the owner may take one off this list
+import_never = [
+  "subprocess", "ctypes", "pickle", "marshal", "shelve", "importlib", "socket",
+  "multiprocessing", "pty", "code", "codeop", "runpy",
 ]
 # dotted names (fnmatch) that stay forbidden inside allowed modules
 forbidden_names = [
+  "xml.etree.ElementInclude*",
   "os._exit", "os.abort", "os.kill*", "os.system", "os.popen", "os.fork*", "os.exec*",
   "os.spawn*", "os.posix_spawn*", "os.startfile", "os.putenv", "os.register_at_fork",
   "sys.modules", "sys.argv", "sys.orig_argv", "sys.exit", "sys._getframe", "sys.settrace",

@@ -42,6 +42,7 @@ class Rules:
     dunder_names: frozenset[str]
     import_allow: tuple[str, ...]
     forbidden_names: tuple[str, ...]
+    import_never: tuple[str, ...] = ()
 
 
 def declared_modules(pyproject: Path, mapping: dict[str, str]) -> list[str]:
@@ -68,6 +69,7 @@ def rules(cfg: Config, worktree: Path) -> Rules:
         dunder_names=frozenset(cfg.ast_dunder_names),
         import_allow=(*cfg.import_allow, *deps),
         forbidden_names=cfg.forbidden_names,
+        import_never=cfg.import_never,
     )
 
 
@@ -88,6 +90,8 @@ class _Checker:
         self.problems.append(f"{self.path}:{getattr(node, 'lineno', 0)}: {what}")
 
     def module_allowed(self, module: str) -> bool:
+        if any(module == n or module.startswith(n + ".") for n in self.rules.import_never):
+            return False  # blocked even when import_allow or a declared dependency names it
         return any(module == a or module.startswith(a + ".") for a in self.rules.import_allow)
 
     def forbidden(self, dotted: str) -> bool:
