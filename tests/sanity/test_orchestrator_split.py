@@ -371,9 +371,13 @@ def planning(cfg: config.Config, written: Path, monkeypatch: pytest.MonkeyPatch)
         return next(r for r in rows if r.top and r.target == top), flow, ["A01"]
 
     calls: list[dict[str, Any]] = []
+    deny: set[str] = set()  # ticket ids the fake ready gate refuses
 
-    def fake_enqueue(c: config.Config, **kw: Any) -> Any:
-        calls.append(kw)
+    def fake_enqueue(c: config.Config, *, dry: bool = False, **kw: Any) -> Any:
+        if kw["task_id"] in deny:
+            return None, ["text: deny word"]
+        if not dry:
+            calls.append(kw)
         return None, []
 
     def queued(path: Path) -> list[SimpleNamespace]:
@@ -383,7 +387,7 @@ def planning(cfg: config.Config, written: Path, monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(enqueue, "card_lines", lambda c, ids: "A01: one")
     monkeypatch.setattr(enqueue, "enqueue", fake_enqueue)
     monkeypatch.setattr(enqueue, "read_tickets", queued)
-    return SimpleNamespace(cfg=cfg, sk=sk, doc=written, calls=calls)
+    return SimpleNamespace(cfg=cfg, sk=sk, doc=written, calls=calls, deny=deny)
 
 
 def test_a_flows_first_ticket_holds_its_top_caller_and_its_closing_ticket_the_e2e(
@@ -763,6 +767,22 @@ def test_plan_all_queues_every_flow_in_order_with_its_order_label(
     assert flows == sorted(flows)
     for c in planning.calls:
         assert f"Order: {lines[c['task_id']].label.rstrip(' *')}" in c["text"], c["text"]
+
+
+def test_plan_all_queues_nothing_of_a_flow_the_ready_gate_refuses_and_names_the_ticket(
+    planning: SimpleNamespace,
+) -> None:
+    """B-orchestrator-029: a refused ticket stops plan_all at its own flow with the gate's
+    reason, nothing of that flow queued; once it passes, a rerun completes the flow."""
+    split.approve(planning.cfg, VERSION, "owner 2026-11-26")
+    first = next(x.ticket for x in split.read(planning.doc)[2] if x.flow == ADD and x.functions)
+    planning.deny.add(first)
+    with pytest.raises(ValueError, match=rf"{ADD}: nothing queued.*{first}.*deny word"):
+        split.plan_all(planning.cfg, VERSION, planning.sk)
+    assert planning.calls == []
+    planning.deny.clear()
+    split.plan_all(planning.cfg, VERSION, planning.sk)
+    assert len(planning.calls) == len({x.ticket for x in split.read(planning.doc)[2] if x.ticket})
 
 
 class _Proc:

@@ -478,8 +478,12 @@ def enqueue(
     needs: Sequence[str] = (),
     text: str = "",
     top_caller: str = "",
+    dry: bool = False,
 ) -> tuple[Ticket, list[str]]:
-    """Build the ticket (from its cards and ``top_caller``, or the fix ``text``), gate, queue it."""
+    """Build the ticket (from its cards and ``top_caller``, or the fix ``text``), gate, queue it.
+
+    ``dry``: gate only, queue nothing (a caller checks a whole batch before queuing any of it).
+    """
     queue = cfg.stages[0].queue
     earlier = read_tickets(queue)
     if stages.is_withdrawn(cfg, task_id):
@@ -495,6 +499,8 @@ def enqueue(
         tell_devops(cfg, ticket, found)
         state.ops_log(cfg, task_id, "enqueue_refused", "; ".join(found)[:300])
         return ticket, found
+    if dry:
+        return ticket, []
     line = " ".join(
         shlex.quote(x)
         for x in (ticket.id, module, ",".join(deps) or "-", ticket.sources or "-", ticket.text)

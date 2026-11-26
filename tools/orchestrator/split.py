@@ -40,6 +40,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from tools.orchestrator import (
     agent_inbox,
@@ -1394,7 +1395,9 @@ def plan_flow(
     The skeleton's checks come first (``planner.flow_rows``). Refused (``ValueError``, nothing
     queued) when the split is not approved in its current content, the skeleton ``doc`` changed
     since the split was cut, ``top`` is no flow of the split, an earlier flow of the split's
-    order is not queued yet, or a ticket depends on a ticket that is not queued. Each ticket
+    order is not queued yet, a ticket depends on a ticket that is not queued, or the ready gate
+    refuses any ticket of the flow (all are gated before one is queued; tickets queued already
+    are skipped, so a partly queued flow is completed). Each ticket
     carries its own squad from the split (``Squad: <role>``), which routes it to that role's
     coding queue; the tickets go in the split's order, callers first, the closing ticket last.
     """
@@ -1418,25 +1421,38 @@ def plan_flow(
         raise ValueError(msg)
     rows = {key(r): r for r in skeleton.read(doc)[0]}
     files = {r.target: r.file for r in rows.values() if r.top}
-    texts = {x.ticket: _ticket_text(cfg, x, rows, top) for x in tickets}
-    for x in tickets:
+    todo = [x for x in tickets if x.ticket not in queued]  # a partly queued flow is completed
+    args: dict[str, dict[str, Any]] = {}
+    for x in todo:
         files_of = [rows[k].file for k in x.functions] or [files[top]]
-        module = Counter(files_of).most_common(1)[0][0]
-        _, refused = enqueue.enqueue(
-            cfg,
-            task_id=x.ticket,
-            module=module,
-            card_list=x.cards,
-            deps=x.deps,
-            sources=[str(path)],
-            text=texts[x.ticket],
+        args[x.ticket] = {
+            "task_id": x.ticket,
+            "module": Counter(files_of).most_common(1)[0][0],
+            "card_list": x.cards,
+            "deps": x.deps,
+            "sources": [str(path)],
+            "text": _ticket_text(cfg, x, rows, top),
+        }
+    # the ready gate sees every ticket first: one refusal queues nothing of the flow
+    refused = {t: enqueue.enqueue(cfg, **a, dry=True)[1] for t, a in args.items()}
+    if bad := {t: r for t, r in refused.items() if r}:
+        msg = f"{top}: nothing queued, the ready gate refuses " + "; ".join(
+            f"{t} ({'; '.join(r)})" for t, r in bad.items()
         )
+        raise ValueError(msg)
+    for x in tickets:
+        if x.ticket not in args:
+            head.append(f"- {x.ticket} {x.squad} queued already")
+            continue
+        _, late = enqueue.enqueue(cfg, **args[x.ticket])
+        if late:
+            msg = f"{top}: the ready gate refused {x.ticket} while queuing: {'; '.join(late)}"
+            raise ValueError(msg)
         head.append(
-            f"- {x.ticket} {x.squad} {module} functions {_cell(x.functions)}"
+            f"- {x.ticket} {x.squad} {args[x.ticket]['module']} functions {_cell(x.functions)}"
             + (f" after {', '.join(x.deps)}" if x.deps else "")
-            + ("  REFUSED: " + "; ".join(refused) if refused else "")
         )
-    state.ops_log(cfg, task(version), "split_planned", f"{len(tickets)} tickets of {top}")
+    state.ops_log(cfg, task(version), "split_planned", f"{len(todo)} tickets of {top}")
     agent_inbox.notify(cfg, "vp-rnd", "flow plan from the approved split:\n" + "\n".join(head))
     return head
 
