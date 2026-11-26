@@ -19,7 +19,17 @@ from tests.gates.test_orchestrator_enqueue import MODULE, PARTS, _t, cfg  # noqa
 from tests.gates.test_orchestrator_planner import _answer
 from tests.gates.test_orchestrator_skeleton import HEAD, SEP
 from tests.gates.test_orchestrator_stages import _spec_md
-from tools.orchestrator import cli, config, enqueue, planner, spec
+from tools.orchestrator import (
+    cli,
+    config,
+    enqueue,
+    planner,
+    skeleton,
+    skeletonstage,
+    spec,
+    split,
+    state,
+)
 
 OTHER_FILE = "src/memini/other.py"  # the file the other squad's spec lists
 SCAN_FILE = "src/memini/infra/graph/scan.py"
@@ -132,15 +142,33 @@ def test_the_plan_command_builds_the_brief_and_queues_a_ready_ticket(
 ) -> None:
     """``plan --version --top-caller --prefix --doc`` exits 0, keeps the brief, queues the unit."""
     doc = _skeleton(cfg, WRITE, DELETE, SCAN)
-    answer = _answer({"module": MODULE, "cards": ["A1", "A2"], "deps": [], "top_caller": TOP})
-    monkeypatch.setattr(planner, "_ask", lambda _cfg, _prompt: answer)
     monkeypatch.chdir(cfg.repo)
+    # owner rule 2026-11-26: tickets only from an approved split (written, then approved)
+    state.ops_log(
+        cfg,
+        skeletonstage.task("baseline"),
+        "skeleton_approved",
+        "owner 2026-11-26",
+        sha256=skeletonstage.digest(cfg, "baseline"),
+    )
+    built = {OTHER_FILE: "def delete(node):\n    return None\n"}  # delete is built on main
+    monkeypatch.setattr(skeletonstage, "source", lambda _repo, _rev: built.get)
+    rows = skeleton.read(doc)[0]  # the Planner names what the tool computed, moves nothing
+    flows = split.flows(cfg, "baseline", rows, built.get, split.budget(doc))
+    planned = split.compute(cfg, "baseline", flows)[0]
+    answer = {
+        "flows": [{"top_caller": p.flow.top, "reason": "the computed order"} for p in planned],
+        "tickets": [{"id": t.id, "name": "write a node"} for p in planned for t in p.tickets],
+    }
+    split.write(cfg, "baseline", lambda _prompt: json.dumps(answer))
+    split.approve(cfg, "baseline", "owner approves 2026-11-26")
     over = {"cards_dir": str(cfg.cards_dir), "state_dir": str(cfg.state_dir)}
     args = ["plan", "--version", "baseline", "--top-caller", TOP, "--prefix", "FL"]
     assert cli.main([*args, "--doc", str(doc), "--config-json", json.dumps(over)]) == 0
     briefs = [p for p in (cfg.state_dir / "plans").glob("FL-*") if TOP in p.read_text("utf-8")]
     assert briefs, "no built brief under <state_dir>/plans/"
-    [ticket] = enqueue.read_tickets(cfg.stages[0].queue)
+    ticket, closing = enqueue.read_tickets(cfg.stages[0].queue)  # the flow's ticket, its E2E
+    assert closing.id.endswith("-E2E")
     assert enqueue.problems(cfg, ticket) == []
     assert enqueue.part(ticket.text, enqueue.TOP_CALLER) == TOP
 

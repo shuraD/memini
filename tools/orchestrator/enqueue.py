@@ -23,8 +23,8 @@ from typing import Any
 
 import yaml
 
-from tools.orchestrator import agent_inbox, engine, gates, gitops, stages, state
-from tools.orchestrator.config import Config
+from tools.orchestrator import agent_inbox, engine, gates, gitops, schedule, stages, state
+from tools.orchestrator.config import Config, squad_queue
 
 _FIELDS = 5
 _TYPED = "src/memini/infra/graph/schema.py"  # the typed Graph<Group> name classes
@@ -33,13 +33,18 @@ _ROW = re.compile(r"^\|\s*([AIQT]\d+)\s*\|\s*(.+?)\s*\|\s*(?:done|not done)\s*\|
 _PATH = re.compile(r"(?<![\w/.-])((?:src|tests|config|deploy|tools)/[\w./-]+\.\w+)")
 _ENV = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b")
 _TICK = re.compile(r"`([A-Za-z_][\w.]*)(?:\(\))?`")
+# citations of the OLD code base (the card evidence added by card_lines, a skeleton row's
+# "PORT <old path>"): they name files of the reference repo, not inputs on main (B-orchestrator-019)
+_OLD_CITE = re.compile(r"\(old code: [^)]*\)|\bPORT\s+\S+")
 _CYPHER = re.compile(r"[(\[]\w*:`?([A-Za-z_]\w*)")
 _PARTS = ("Context", "Acceptance", "Done")
 _HOST = "host name: "  # the prefix of gates.text_problems' host finding
 TOP_CALLER = "Top caller"  # the optional part ``Top caller: <dotted.module>:<function>``
 SKELETON = "Skeleton"  # the part ``Skeleton: <scope>`` of the one ticket that creates the stubs
+SQUAD = "Squad"  # the part ``Squad: <role>`` of a ticket the approved split queues
 _LABELS = (
-    rf"Context|Acceptance|Done|{TOP_CALLER}|{SKELETON}|Owner words|Existing tests that pin this"
+    rf"Context|Acceptance|Done|{TOP_CALLER}|{SKELETON}|{SQUAD}|{schedule.ORDER}|Owner words"
+    r"|Existing tests that pin this"
     r"|Consumers of \S+"
 )
 CAPABILITY_FILES = {"A": "archrag", "I": "ingestion", "Q": "query", "T": "tools"}
@@ -237,13 +242,14 @@ def _names_problems(cfg: Config, ticket: Ticket, needs: Sequence[str]) -> list[s
 def inputs_problems(cfg: Config, ticket: Ticket) -> list[str]:
     """Return the named inputs that do not exist on ``main`` (D4)."""
     out: list[str] = []
-    for p in dict.fromkeys(_PATH.findall(ticket.text)):
+    text = _OLD_CITE.sub(" ", ticket.text)
+    for p in dict.fromkeys(_PATH.findall(text)):
         if p != ticket.module and not _on_main(cfg, p, path=True):
             out.append(f"file {p} does not exist on main")
-    for v in dict.fromkeys(_ENV.findall(ticket.text)):
+    for v in dict.fromkeys(_ENV.findall(text)):
         if not _on_main(cfg, v, path=False):
             out.append(f"environment variable {v} does not exist on main")
-    for t in dict.fromkeys(_TICK.findall(ticket.text)):
+    for t in dict.fromkeys(_TICK.findall(text)):
         if t.startswith("names."):
             group, _, role = t.removeprefix("names.").partition(".")
             if role not in ((_schema(cfg).get("names") or {}).get(group) or {}):
@@ -327,6 +333,9 @@ def problems(
         for label in _PARTS
         if not part(ticket.text, label)
     ]
+    squad = part(ticket.text, SQUAD)
+    if squad and squad_queue(cfg, squad) is None:
+        out.append(f"{SQUAD}: {squad} is not a role with a coding queue")
     if top and not gates.TOP_CALLER.fullmatch(top):
         out.append(f"{TOP_CALLER}: {top} is not <dotted.module>:<function>")
     elif not top and any(c in known for c in ids):
@@ -354,8 +363,8 @@ def _top_part(top_caller: str) -> str:
     return f" {TOP_CALLER}: {top_caller.strip()}." if top_caller.strip() else ""
 
 
-def ticket_text(cfg: Config, ids: Sequence[str], top_caller: str = "") -> str:
-    """Write a ticket's text from its cards, with the old code's evidence (ticket_cards.txt)."""
+def card_lines(cfg: Config, ids: Sequence[str]) -> str:
+    """Return the card lines of ``ids`` with the old code's evidence, as a ticket names them."""
     known = cards(cfg)
     lines = []
     for cid in ids:
@@ -365,7 +374,13 @@ def ticket_text(cfg: Config, ids: Sequence[str], top_caller: str = "") -> str:
             raise ValueError(msg)
         ev = evidence(cfg, cid)
         lines.append(f"{cid}: {card.text}" + (f" (old code: {ev})" if ev else ""))
-    return engine.render(cfg, "ticket_cards", cards=" ".join(lines)).strip() + _top_part(top_caller)
+    return " ".join(lines)
+
+
+def ticket_text(cfg: Config, ids: Sequence[str], top_caller: str = "") -> str:
+    """Write a ticket's text from its cards, with the old code's evidence (ticket_cards.txt)."""
+    text = engine.render(cfg, "ticket_cards", cards=card_lines(cfg, ids))
+    return text.strip() + _top_part(top_caller)
 
 
 def read_tickets(path: Path) -> list[Ticket]:

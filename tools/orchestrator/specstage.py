@@ -441,7 +441,8 @@ class _Job:
                     item.title,
                 ]
             )
-        stages.handoff(cfg, self.stage, line, item.module)
+        squad = enqueue.part(item.title, enqueue.SQUAD)  # the approved split's squad
+        stages.handoff(cfg, self.stage, line, item.module, squad)
 
 
 def _cache(path: str, ignored_ok: tuple[str, ...]) -> bool:

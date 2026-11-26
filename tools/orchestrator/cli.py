@@ -40,6 +40,7 @@ from tools.orchestrator import (
     skeletonsteps,
     spec,
     specstage,
+    split,
     stages,
     state,
     vprnd,
@@ -205,6 +206,13 @@ def _entry_paths(entry: state.QueueEntry) -> tuple[str, ...]:
         return ()  # run_task refuses the spec and reports it
 
 
+def _order_labels(cfg: config.Config) -> dict[str, tuple[int, ...]]:
+    """Return the ``Order:`` label of each ticket of the first stage queue (the ticket texts)."""
+    queue = cfg.stages[0].queue if cfg.stages else None
+    tickets = enqueue.read_tickets(queue) if queue and queue.is_file() else []
+    return {t.id: key for t in tickets if (key := schedule.order_key(t.text))}
+
+
 def run_queue_parallel(
     cfg: config.Config,
     *,
@@ -215,7 +223,8 @@ def run_queue_parallel(
 ) -> int:
     """Run the queue with up to ``workers`` slices at once; return the exit code.
 
-    A slice starts when its dependencies are merged and its paths overlap no running slice. A
+    A slice starts when its dependencies are merged and its paths overlap no running slice; of
+    the ready slices, the approved split's ``Order:`` label decides first (``schedule.pick``). A
     failed or blocked slice holds back only the slices that depend on it (owner 2026-11-15: "it
     should be able to work alone"); the run reports it at the end and exits 1.
     """
@@ -236,8 +245,9 @@ def run_queue_parallel(
         merged = {e.task_id for e in entries if _done(st, e.task_id)}
         # a dependency may be merged from another work unit's queue (GS-22 needs LP-08)
         merged |= {d for e in entries for d in _deps(e) if _done(st, d)}
+        labels = _order_labels(cfg)  # the approved split's order, by task id
         cands = [
-            schedule.Candidate(e.task_id, _entry_paths(e), _deps(e))
+            schedule.Candidate(e.task_id, _entry_paths(e), _deps(e), labels.get(e.task_id, ()))
             for e in entries
             if e.task_id not in merged
             and e.task_id not in running
@@ -343,27 +353,42 @@ def _skeleton_doc(cfg: config.Config, args: argparse.Namespace) -> Path:
 
 
 def _cmd_plan(cfg: config.Config, args: argparse.Namespace) -> int:
-    """Plan a batch from a brief file, or one flow of a version's skeleton document."""
-    flow = not args.brief
-    if flow:
-        if not (args.version and args.top_caller and args.prefix):
-            msg = "plan needs --brief, or --version, --top-caller and --prefix"
-            raise ValueError(msg)
-        text = planner.flow_brief(
+    """Plan a batch from a brief file, or queue one flow's tickets from the approved split."""
+    if args.brief:
+        lines = planner.plan(cfg, Path(args.brief))
+    elif args.version and args.all:
+        lines = split.plan_all(
+            cfg, args.version, _skeleton_doc(cfg, args), prefix=args.prefix or "", out=args.out
+        )
+    elif args.version and args.top_caller:
+        lines = split.plan_flow(
             cfg,
             args.version,
-            _skeleton_doc(cfg, args),
             args.top_caller,
-            prefix=args.prefix,
+            _skeleton_doc(cfg, args),
+            prefix=args.prefix or "",
             out=args.out,
         )
-        brief = cfg.state_dir / "plans" / f"{args.prefix}-{args.top_caller.replace(':', '-')}.txt"
-        brief.parent.mkdir(parents=True, exist_ok=True)
-        brief.write_text(text, encoding="utf-8")
     else:
-        brief = Path(args.brief)
-    for line in planner.plan(cfg, brief, flow=flow):
+        msg = "plan needs --brief, or --version with --top-caller (a flow of the split) or --all"
+        raise ValueError(msg)
+    for line in lines:
         print(line)
+    return 0
+
+
+def _cmd_split(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Let the Planner cut the approved skeleton into flows, squads and tickets (the split)."""
+    path = split.write(cfg, args.version)
+    print(f"split {args.version}: written {path} (content hash {split.digest(path)})")
+    print(f'approve: split-approve --version {args.version} --words "<owner words, date>"')
+    return 0
+
+
+def _cmd_split_approve(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Record the owner's approval of the split with a snapshot and its hash."""
+    sha = split.approve(cfg, args.version, args.words)
+    print(f"split {args.version}: approved, content hash {sha}")
     return 0
 
 
@@ -745,7 +770,17 @@ def flow_steps(cfg: config.Config) -> list[tuple[str, list[tuple[str, bool]]]]:
             "5 stubs: one ticket, gated against the skeleton",
             [command("skeleton-stub"), command("enqueue"), prompt("skeleton_stub")],
         ),
-        ("6 cut: work units by top caller", [command("plan"), move(sk.author, "ask")]),
+        (
+            "6 cut: work units by top caller",
+            [
+                command("split"),
+                prompt(cfg.split.prompt),
+                command("split-approve"),
+                command("plan"),
+                prompt(cfg.split.ticket_prompt),
+                move(sk.author, "ask"),
+            ],
+        ),
         ("7 spec and hidden test", [spec_stage, command("stage-run"), move("qa", "test_review")]),
         ("8 code: the coder fills the bodies", [command("run-queue"), command("run")]),
         (
@@ -1218,11 +1253,19 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     mt.add_argument("--ids", default="", help="task ids, comma separated")
     pl = add("plan", "the Planner: a batch brief file in, ready-gated tickets out (D2)")
     pl.add_argument("--brief", help="the batch brief file vp-rnd saved")
-    pl.add_argument("--version", help="without --brief: plan one flow of this version's skeleton")
+    pl.add_argument("--version", help="without --brief: queue one flow of the approved split")
     pl.add_argument("--top-caller", help="the flow: <dotted.module>:<function> of the skeleton")
-    pl.add_argument("--prefix", help="the ticket id prefix of the flow's units")
+    pl.add_argument(
+        "--all", action="store_true", help="with --version: queue every flow in the split's order"
+    )
+    pl.add_argument("--prefix", help="with --version: the name of the kept brief file")
     pl.add_argument("--out", default="", help="card lines out of scope, as a brief's out:")
     pl.add_argument("--doc", type=Path, help="the skeleton document (default: next to VERSIONS.md)")
+    spl = add("split", "the Planner: cut the approved skeleton into flows, squads and tickets")
+    spl.add_argument("--version", required=True, help="a version section of the Version file")
+    spa = add("split-approve", "record the owner's approval of a version's split")
+    spa.add_argument("--version", required=True)
+    spa.add_argument("--words", required=True, help="the owner's words, with the date")
     rd = add("ready", "run the ready gate over a stage queue's tickets")
     rd.add_argument("ids", nargs="*")
     rd.add_argument("--queue")
@@ -1351,6 +1394,8 @@ _COMMANDS = {
     "enqueue": _cmd_enqueue,
     "metrics": _cmd_metrics,
     "plan": _cmd_plan,
+    "split": _cmd_split,
+    "split-approve": _cmd_split_approve,
     "ready": _cmd_ready,
     "land": _cmd_land,
     "move": _cmd_move,

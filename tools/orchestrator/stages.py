@@ -161,13 +161,16 @@ def upstream_pending(cfg: Config) -> list[str]:
     return out
 
 
-def handoff(cfg: Config, stage_spec: StageSpec, line: str, module: str = "") -> None:
+def handoff(
+    cfg: Config, stage_spec: StageSpec, line: str, module: str = "", squad: str = ""
+) -> None:
     """Append ``line`` to the queue of the stage after ``stage_spec`` (once per task id).
 
-    Into ``code``, the task goes to the coding queue of its work unit (``code_queues``).
+    Into ``code``, the task goes to the coding queue of its squad (the ticket's ``Squad:`` part,
+    from the approved split), else of its work unit (``code_queues``).
     """
     if stage_spec.next == CODE_STAGE:
-        target = code_queue_for(cfg, module)
+        target = code_queue_for(cfg, module, squad)
     else:
         target = stage(cfg, stage_spec.next).queue
     task_id = shlex.split(line)[0]
@@ -218,7 +221,12 @@ def run_stage(
             }
             skipped = {i.task_id for i in items if rec.status(i.task_id) == WITHDRAWN}
             cands = [
-                schedule.Candidate(i.task_id, (), tuple(d for d in i.depends_on if d in ids))
+                schedule.Candidate(
+                    i.task_id,
+                    (),
+                    tuple(d for d in i.depends_on if d in ids),
+                    schedule.order_key(i.title),
+                )
                 for i in items
                 if i.task_id not in done | blocked | failed | skipped | set(running)
             ]

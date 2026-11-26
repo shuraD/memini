@@ -238,6 +238,38 @@ class Census:
 
 
 @dataclass(frozen=True)
+class Split:
+    """The Planner's split of a version into flows, squads and tickets (``[split]``)."""
+
+    # the visible split document, next to the skeleton documents ({version}: the version)
+    document: str = "SPLIT-{version}.md"
+    prompt: str = "planner_split"  # the Planner's prompt file
+    ticket_prompt: str = "ticket_split"  # the text of a ticket the split queues
+    # a ticket's id ({version}, {flow}: the flow's order from 1, {ticket}: its number in the flow)
+    ticket_id: str = "{version}-{flow:02d}-{ticket:02d}"
+    # a flow's closing ticket, its real end-to-end run ({version}, {flow}: the flow's order)
+    e2e_id: str = "{version}-{flow:02d}-E2E"
+    e2e_prompt: str = "ticket_e2e"  # the text of a flow's closing ticket
+    # a split ticket's ``Order:`` label ({wave}, {rank}: its place in the schedule's start
+    # order, from 1): the runners start the ready ticket with the lowest label first
+    order_label: str = "{wave}.{rank:03d}"
+    # the shared layers (path prefixes): the "Shared parts added" column; a flow takes only the
+    # functions of a layer it reaches (owner 2026-11-26, decision 1)
+    shared_layers: tuple[str, ...] = ()
+    # the data store's code (path prefixes): the "DB functions" column, only what a flow reaches
+    db_paths: tuple[str, ...] = ()
+    history: str = "split-history"  # approved snapshots, under state_dir
+    # the numbers of the method; every one is set in [split] (0: not configured, refused)
+    ticket_max_lines: int = 0  # a ticket's estimated lines at most (one function may pass it)
+    ticket_max_functions: int = 0  # a ticket's functions at most
+    balance: float = 0.0  # a ticket leaves its home squad above this x the wave's fair share
+    squads: tuple[str, ...] = ()  # the roles (with a coding queue) that take the split's tickets
+    workers: int = 0  # the workers of each squad
+    # the layers of a walking skeleton: name -> path prefixes
+    layers: Mapping[str, tuple[str, ...]] = dataclasses.field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class Layout:
     """The layout rules of planned code (``[layout]``): generic limits, a project's layers."""
 
@@ -347,6 +379,7 @@ class Config:
     inventory: Inventory = Inventory()
     census: Census = Census()
     layout: Layout = Layout()
+    split: Split = Split()
     # the plan stage refuses a module plan whose dependency chain needs more waves than this
     plan_max_waves: int = 4
 
@@ -467,8 +500,21 @@ def role_for_module(cfg: Config, module: str) -> str:
     return next((r.name for r in cfg.roles.values() if queue and r.queue == queue), "")
 
 
-def code_queue_for(cfg: Config, module: str) -> Path:
-    """Return the coding queue for a task of ``module`` (``queue`` when no squad matches)."""
+def squad_queue(cfg: Config, squad: str) -> Path | None:
+    """Return the coding queue of the role ``squad`` (None: no such role, or no code queue)."""
+    role = cfg.roles.get(squad)
+    queue = cfg.code_queues.get(role.queue) if role else None
+    return queue.queue if queue else None
+
+
+def code_queue_for(cfg: Config, module: str, squad: str = "") -> Path:
+    """Return the coding queue for a task of ``module`` (``queue`` when no squad matches).
+
+    A ``squad`` (a role with a code queue, named by the ticket's ``Squad:`` part from the
+    approved split) decides before the module paths do.
+    """
+    if squad and (queue := squad_queue(cfg, squad)):
+        return queue
     for cq in cfg.code_queues.values():
         if any(module == m or module.startswith(m.rstrip("/") + "/") for m in cq.modules):
             return cq.queue
@@ -716,6 +762,97 @@ def _census(repo: Path, raw: Mapping[str, Any], documents: Mapping[str, str]) ->
 _LIMITS = ("file_target", "file_limit", "function_target", "function_limit")
 
 
+_SPLIT_COUNTS = ("ticket_max_lines", "ticket_max_functions", "workers")
+
+
+def _split_numbers(raw: Mapping[str, Any], squads: Mapping[str, Role]) -> None:
+    """Refuse ``[split]`` numbers that are missing or below their floor, and unknown squads."""
+    for k in _SPLIT_COUNTS:
+        if not isinstance(raw.get(k), int) or raw[k] < 1:
+            msg = f"[split] {k} must be a whole number of at least 1"
+            raise ConfigError(msg)
+    if not isinstance(raw.get("balance"), int | float) or raw["balance"] < 1:
+        msg = "[split] balance must be a number of at least 1 (1.15: 15% over the fair share)"
+        raise ConfigError(msg)
+    names = _strs(raw, "squads")
+    if not names or [s for s in names if s not in squads]:
+        msg = f"[split] squads must name roles with a coding queue ({', '.join(squads)})"
+        raise ConfigError(msg)
+
+
+def _split_layers(raw: object) -> dict[str, tuple[str, ...]]:
+    """Return the walking-skeleton layers (``[split.layers]``: name -> path prefixes)."""
+    if not isinstance(raw, Mapping):
+        msg = "[split.layers] must be a table of name = [path prefixes]"
+        raise ConfigError(msg)
+    return {str(k): _strs(raw, k) for k in raw}
+
+
+def _split(raw: Mapping[str, Any], squads: Mapping[str, Role]) -> Split:
+    """Return the ``[split]`` settings; the document names {version}, a ticket id its parts.
+
+    ``squads`` are the roles with a coding queue.
+    """
+    base = Split()
+    _split_numbers(raw, squads)
+    text = {
+        k: str(raw.get(k) or getattr(base, k))
+        for k in (
+            "document",
+            "prompt",
+            "ticket_prompt",
+            "ticket_id",
+            "history",
+            "e2e_id",
+            "e2e_prompt",
+            "order_label",
+        )
+    }
+    out = Split(
+        document=text["document"],
+        prompt=text["prompt"],
+        ticket_prompt=text["ticket_prompt"],
+        ticket_id=text["ticket_id"],
+        e2e_id=text["e2e_id"],
+        e2e_prompt=text["e2e_prompt"],
+        order_label=text["order_label"],
+        history=text["history"],
+        shared_layers=_strs(raw, "shared_layers"),
+        db_paths=_strs(raw, "db_paths"),
+        ticket_max_lines=int(raw["ticket_max_lines"]),
+        ticket_max_functions=int(raw["ticket_max_functions"]),
+        balance=float(raw["balance"]),
+        squads=_strs(raw, "squads"),
+        workers=int(raw["workers"]),
+        layers=_split_layers(raw.get("layers", {})),
+    )
+    if "{version}" not in out.document:
+        msg = "[split] document needs {version} in its pattern"
+        raise ConfigError(msg)
+    try:
+        out.ticket_id.format(version="v", flow=1, ticket=1)
+    except (KeyError, IndexError, ValueError) as exc:
+        msg = f"[split] ticket_id {out.ticket_id!r} takes only {{version}}, {{flow}}, {{ticket}}"
+        raise ConfigError(msg) from exc
+    try:
+        closing = out.e2e_id.format(version="v", flow=1)
+    except (KeyError, IndexError, ValueError) as exc:
+        msg = f"[split] e2e_id {out.e2e_id!r} takes only {{version}}, {{flow}}"
+        raise ConfigError(msg) from exc
+    try:
+        label = out.order_label.format(wave=1, rank=2)
+    except (KeyError, IndexError, ValueError) as exc:
+        msg = f"[split] order_label {out.order_label!r} takes only {{wave}}, {{rank}}"
+        raise ConfigError(msg) from exc
+    if not re.fullmatch(r"\d+(\.\d+)*", label):
+        msg = f"[split] order_label {out.order_label!r} must give numbers joined by '.'"
+        raise ConfigError(msg)
+    if closing == out.ticket_id.format(version="v", flow=1, ticket=1):
+        msg = "[split] e2e_id must differ from every ticket_id"
+        raise ConfigError(msg)
+    return out
+
+
 def _layout(raw: Mapping[str, Any], defaults: Mapping[str, Any]) -> Layout:
     """Return the ``[layout]`` settings; a project may tighten the defaults, never loosen them.
 
@@ -880,6 +1017,10 @@ def load_config(
         skeleton=_skeleton(repo, raw.get("skeleton", {}), version_file, roles),
         inventory=_inventory(repo, raw.get("inventory", {})),
         layout=_layout(raw.get("layout", {}), layout_defaults),
+        split=_split(
+            raw.get("split", {}),
+            {n: r for n, r in roles.items() if r.queue in code_queues},
+        ),
         census=_census(
             repo, raw.get("schema_census", {}), raw.get("skeleton", {}).get("documents", {})
         ),

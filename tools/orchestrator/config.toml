@@ -657,6 +657,50 @@ queue = "../.memini-orchestrator/queue-spec.txt"
 next = "code"
 prompt = "spec"
 
+# --- the split (owner 2026-11-26: "we need someone responsible to split the job in groups ... it
+# should be part of the planner ... and I want the file that I can see it"): `split --version v`
+# cuts the approved skeleton into flows (top callers), an order, waves and small tickets, each
+# ticket with its squad; the tool computes all of it, the Planner only names each ticket and
+# writes one Reason line per flow. `split-approve` records the owner's words; `plan --version v
+# --top-caller t` queues the flow's tickets, each to its own squad, only while the approved split
+# is unchanged. The method is the owner-approved "Flow-Closure Waves" (owner 2026-11-26, research
+# approved-split-method-20261126T112730Z): walking skeleton first, outside-in, small tickets,
+# balance across squads, overlapping waves. A flow takes only the shared-layer and DB functions
+# it reaches (owner 2026-11-26, decision 1).
+[split]
+document = "SPLIT-{version}.md"      # next to the skeleton documents ([skeleton] dir)
+prompt = "planner_split"             # the Planner's prompt file
+ticket_prompt = "ticket_split"       # the text of a ticket the split queues
+ticket_id = "{version}-{flow:02d}-{ticket:02d}"
+# a flow's closing ticket: its real end-to-end test on real code, no fakes; queued after every
+# ticket of the flow and the closing tickets of the flows it needs (owner 2026-11-26)
+e2e_id = "{version}-{flow:02d}-E2E"
+e2e_prompt = "ticket_e2e"            # the text of a closing ticket
+# a split ticket's "Order:" label ({wave}, {rank}: its place in the schedule's start order): the
+# spec runner and the coding runners start the READY ticket with the lowest label first, so they
+# follow the schedule; unlabelled tickets follow the labelled ones in queue order (owner
+# 2026-11-26: order enforced)
+order_label = "{wave}.{rank:03d}"
+# shared layers: the "Shared parts added" column (a flow takes only the functions it reaches)
+shared_layers = ["src/memini/infra/telemetry.py", "src/memini/infra/runtime.py", "src/memini/infra/llm/"]
+# the data store's code: the "DB functions" column (a flow takes only the functions it reaches)
+db_paths = ["src/memini/infra/graph/"]
+history = "split-history"            # approved snapshots, under state_dir
+ticket_max_lines = 150               # a ticket: one file, at most this many estimated lines ...
+ticket_max_functions = 4             # ... and at most this many functions
+balance = 1.15                       # a ticket leaves its home squad above this x the wave's fair share
+squads = ["dev1", "dev2", "dev3", "dev4"]  # roles with a coding queue that take split tickets
+workers = 2                          # workers per squad (squads x workers = the run slots)
+
+# the layers a walking skeleton runs through (name = path prefixes); the first flow is the
+# thinnest one that needs no other flow's data and touches the most of these layers
+[split.layers]
+entry = ["src/memini/cli.py", "src/memini/mcp_server.py"]
+runtime = ["src/memini/infra/runtime.py"]
+llm = ["src/memini/infra/llm/"]
+db = ["src/memini/infra/graph/"]
+core = ["src/memini/core/"]
+
 # --- dev squads: one coding queue per work unit, each run by its own dev session ------------
 # (owner 2026-11-15: "dev squads, we simply give the relevant working unit"):
 #   run-queue --queue <unit> --workers N
@@ -665,7 +709,7 @@ prompt = "spec"
 # share the max_parallel run slots of this machine.
 [code_queues.llm-providers]
 queue = "../.memini-orchestrator/queue.txt"
-modules = ["src/memini/infra/llm_providers/"]
+modules = ["src/memini/infra/llm/"]        # the skeleton's path (SKELETON-baseline.md)
 
 [code_queues.graph-schema]
 queue = "../.memini-orchestrator/queue-graph-schema.txt"

@@ -87,15 +87,13 @@ def read_brief(path: Path) -> Brief:
     return Brief(**{k: values.get(k, "") for k in _KEYS}, text=text)
 
 
-def flow_brief(
-    cfg: Config, version: str, doc: Path, top: str, *, prefix: str, out: str = ""
-) -> str:
-    """Return the brief text of one flow of the skeleton document ``doc`` (flow_brief.txt).
+def flow_rows(
+    cfg: Config, version: str, doc: Path, top: str
+) -> tuple[skeleton.Row, list[skeleton.Row], list[str]]:
+    """Return the top caller's row, the rows of its flow and the flow's cards of ``version``.
 
-    The flow is every row whose top callers include ``top``; its cards are those the Version
-    puts in ``version``; the squad is the role that owns the top caller's file. Raises
-    ``ValueError`` when the document has problems, ``top`` is not one of its top callers, or no
-    role owns the top caller's file.
+    The flow is every row whose top callers include ``top``. Raises ``ValueError`` when the
+    document has problems or ``top`` is not one of its top callers.
     """
     rows, bad = skeleton.read(doc)
     versions = docfix.versions(cfg)
@@ -115,12 +113,34 @@ def flow_brief(
     if head is None:
         msg = f"{top} is not a top caller of the skeleton document {doc}"
         raise ValueError(msg)
-    squad = config.role_for_module(cfg, head.file)
-    if not squad:
-        msg = f"no role owns the top caller's file {head.file}"
-        raise ValueError(msg)
     flow = [r for r in rows if top in r.callers]
     cards = dict.fromkeys(c for r in flow for c in r.cards if versions.get(c) == version)
+    return head, flow, list(cards)
+
+
+def flow_brief(
+    cfg: Config,
+    version: str,
+    doc: Path,
+    top: str,
+    *,
+    prefix: str,
+    out: str = "",
+    squad: str = "",
+) -> str:
+    """Return the brief text of one flow of the skeleton document ``doc`` (flow_brief.txt).
+
+    The flow is every row whose top callers include ``top``; its cards are those the Version
+    puts in ``version``. The squad is ``squad``, the approved split's squad of the flow (the
+    ``plan`` command passes it); without one, the role that owns the top caller's file. Raises
+    ``ValueError`` when the document has problems, ``top`` is not one of its top callers, or no
+    squad is given and no role owns the top caller's file.
+    """
+    head, flow, cards = flow_rows(cfg, version, doc, top)
+    squad = squad or config.role_for_module(cfg, head.file)
+    if not squad:
+        msg = f"no role owns the top caller's file {head.file} and no approved split names a squad"
+        raise ValueError(msg)
     return engine.render(
         cfg,
         "flow_brief",
