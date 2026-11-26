@@ -459,3 +459,47 @@ def stats(driver: neo4j.Driver, scope: str, *, database: str | None = None) -> d
         "avg_community_size": int(comm["members"] or 0) / communities if communities else 0.0,
         "dirty_ratio": int(comm["stale"]) / communities if communities else 0.0,
     }
+
+
+def forget(
+    store: GraphStore,
+    scope: str,
+    *,
+    node_id: str | None = None,
+    where: Mapping[str, Any] | None = None,
+    purge_scope: bool = False,
+    hard: bool = False,
+) -> dict[str, int]:
+    """Delete the nodes of ``scope`` selected by id, filter or purge; return the counts by kind."""
+    raise NotImplementedError
+
+
+def search_units(
+    store: GraphStore,
+    scope: str,
+    *,
+    text: str | None = None,
+    where: Mapping[str, Any] | None = None,
+    fields: Sequence[str] = (),
+    index: str | None = None,
+    top_k: int = 10,
+) -> list[dict[str, Any]]:
+    """Find the units of ``scope`` nearest to ``text`` and matching ``where``; return the hits."""
+    raise NotImplementedError
+
+
+def census(store: GraphStore, scope: str, *, all_projects: bool = False) -> dict[str, Any]:
+    """Count the nodes and relations of ``scope`` (or of every project) and return the census."""
+    raise NotImplementedError
+
+
+def write_units(
+    store: GraphStore,
+    label: str,
+    scope: str,
+    units: Sequence[Mapping[str, Any]],
+    *,
+    updated_by: str,
+) -> list[str]:
+    """Write ``units`` as ``label`` nodes of ``scope`` with their vectors and return their ids."""
+    raise NotImplementedError

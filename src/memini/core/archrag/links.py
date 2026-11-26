@@ -3,6 +3,9 @@
 Reading-order sequence pairs, the specific-label rule, relation type
 normalisation, the one-relation-per-(source, target, type) merge rule and
 flagging of types not yet in a scope's vocabulary. No database, no I/O.
+
+The linking strategies (``link_*``, ``confirm_cross_file``, ``resolve_code_links``) and
+``write_relations`` are skeleton stubs (SK-3); later tasks implement them.
 """
 
 from __future__ import annotations
@@ -11,6 +14,9 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import pairwise
+from typing import Any
+
+from memini.infra.graph.store import GraphStore
 
 _NON_WORD = r"[\W_]+"
 
@@ -106,3 +112,52 @@ def new_types(types: Iterable[str], vocabulary: Iterable[str]) -> list[str]:
     """Return sorted, de-duplicated normalised types missing from the normalised vocabulary."""
     known = {normalise_type(name) for name in vocabulary}
     return sorted({normalise_type(name) for name in types} - known)
+
+
+def link_all(store: GraphStore, scope: str, *, strategies: Sequence[str] | None = None) -> int:
+    """Run the linking ``strategies`` (default all) on ``scope``; return the relations written."""
+    raise NotImplementedError
+
+
+def link_references(entities: Sequence[Mapping[str, Any]]) -> list[Relation]:
+    """Link ``entities`` that name one another and return the relations."""
+    raise NotImplementedError
+
+
+def link_statements(
+    entities: Sequence[Mapping[str, Any]], texts: Mapping[str, str]
+) -> list[Relation]:
+    """Link ``entities`` mentioned in the same statement of ``texts`` and return the relations."""
+    raise NotImplementedError
+
+
+def link_by_labels(
+    entities: Sequence[Mapping[str, Any]],
+    labels_by_artifact: Mapping[str, Sequence[str]],
+    *,
+    threshold: float,
+) -> list[Relation]:
+    """Link ``entities`` sharing specific labels above ``threshold`` and return the relations."""
+    raise NotImplementedError
+
+
+def link_cross_domain(entities: Sequence[Mapping[str, Any]], *, threshold: float) -> list[Relation]:
+    """Link similar ``entities`` of different domains above ``threshold``; return relations."""
+    raise NotImplementedError
+
+
+def confirm_cross_file(
+    entities: Sequence[Mapping[str, Any]], texts: Mapping[str, str]
+) -> list[Relation]:
+    """Confirm candidate links of ``entities`` across files from ``texts``; return relations."""
+    raise NotImplementedError
+
+
+def resolve_code_links(entities: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Resolve the code references of ``entities`` to their targets and return the links."""
+    raise NotImplementedError
+
+
+def write_relations(store: GraphStore, scope: str, relations: Sequence[Relation]) -> int:
+    """Write ``relations`` into ``scope`` and return how many were written."""
+    raise NotImplementedError

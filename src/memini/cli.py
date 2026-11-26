@@ -1,0 +1,108 @@
+"""The memini command line: one handler per subcommand, each returning a process exit code.
+
+Skeleton (SK-3): every handler is a stub; later tasks build the parser and the handlers.
+"""
+
+from __future__ import annotations
+
+import argparse
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Parse the arguments ``argv``, run the chosen subcommand and return its exit code."""
+    raise NotImplementedError
+
+
+def ingest(args: argparse.Namespace) -> int:
+    """Ingest a file tree into a scope from the parsed ``args`` and return the exit code."""
+    raise NotImplementedError
+
+
+def extract(args: argparse.Namespace) -> int:
+    """Extract the entities of the scope's artifacts named in ``args``; return the exit code."""
+    raise NotImplementedError
+
+
+def admin_reembed(args: argparse.Namespace) -> int:
+    """Re-embed every entity of the scope named in ``args`` and return the exit code."""
+    raise NotImplementedError
+
+
+def admin_stats(args: argparse.Namespace) -> int:
+    """Print the census of the scope named in ``args`` and return the exit code."""
+    raise NotImplementedError
+
+
+def mem_add(args: argparse.Namespace) -> int:
+    """Add the memory units given in ``args`` to a scope and return the exit code."""
+    raise NotImplementedError
+
+
+def mem_update(args: argparse.Namespace) -> int:
+    """Supersede the memory unit named in ``args`` with its new text and return the exit code."""
+    raise NotImplementedError
+
+
+def mem_delete(args: argparse.Namespace) -> int:
+    """Forget the memory units selected by ``args`` and return the exit code."""
+    raise NotImplementedError
+
+
+def mem_consolidate(args: argparse.Namespace) -> int:
+    """Consolidate the hierarchy of the scope named in ``args`` and return the exit code."""
+    raise NotImplementedError
+
+
+def mem_search(args: argparse.Namespace) -> int:
+    """Search the memory units of a scope with the query in ``args`` and return the exit code."""
+    raise NotImplementedError
+
+
+def ask(args: argparse.Namespace) -> int:
+    """Answer the question in ``args`` from a scope's graph and return the exit code."""
+    raise NotImplementedError
+
+
+def code_ingest(args: argparse.Namespace) -> int:
+    """Ingest the code graph file named in ``args`` into a scope and return the exit code."""
+    raise NotImplementedError
+
+
+def code_backfill(args: argparse.Namespace) -> int:
+    """Backfill a scope's code graph from the file named in ``args`` and return the exit code."""
+    raise NotImplementedError
+
+
+def code_ask(args: argparse.Namespace) -> int:
+    """Answer the code question in ``args`` from the code graph and return the exit code."""
+    raise NotImplementedError
+
+
+def code_validate(args: argparse.Namespace) -> int:
+    """Validate the code graph named in ``args`` and return the exit code."""
+    raise NotImplementedError
+
+
+def setup_grammars(args: argparse.Namespace) -> int:
+    """Fetch or check the parser grammars listed in ``args`` and return the exit code."""
+    raise NotImplementedError
+
+
+def bench(args: argparse.Namespace) -> int:
+    """Run the benchmark sections chosen in ``args`` and return the exit code."""
+    raise NotImplementedError
+
+
+def qa_trace(args: argparse.Namespace) -> int:
+    """Trace the questions file named in ``args`` into a report and return the exit code."""
+    raise NotImplementedError
+
+
+def qa_validate(args: argparse.Namespace) -> int:
+    """Validate the QA report named in ``args`` and return the exit code."""
+    raise NotImplementedError
+
+
+def hooks(args: argparse.Namespace) -> int:
+    """Run the git hook named in ``args`` against the registry and return the exit code."""
+    raise NotImplementedError
