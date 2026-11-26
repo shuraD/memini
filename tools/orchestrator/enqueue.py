@@ -35,7 +35,8 @@ _ENV = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b")
 _TICK = re.compile(r"`([A-Za-z_][\w.]*)(?:\(\))?`")
 # citations of the OLD code base (the card evidence added by card_lines, a skeleton row's
 # "PORT <old path>"): they name files of the reference repo, not inputs on main (B-orchestrator-019)
-_OLD_CITE = re.compile(r"\(old code: [^)]*\)|\bPORT\s+\S+")
+# one nesting level: evidence such as "main:L486-489 (PROD_HOSTS L75); other.py:L9" (B-019)
+_OLD_CITE = re.compile(r"\(old code: (?:[^()]|\([^()]*\))*\)|\bPORT\s+\S+")
 _CYPHER = re.compile(r"[(\[]\w*:`?([A-Za-z_]\w*)")
 _PARTS = ("Context", "Acceptance", "Done")
 _HOST = "host name: "  # the prefix of gates.text_problems' host finding
@@ -215,7 +216,7 @@ def _names_problems(cfg: Config, ticket: Ticket, needs: Sequence[str]) -> list[s
 
     The ticket that edits the typed classes adds the fields, so it skips the typed-field check.
     """
-    text = ticket.text
+    text = _OLD_CITE.sub(" ", ticket.text)  # the old code's evidence is no Cypher (B-019)
     names = {g: dict(r or {}) for g, r in (_schema(cfg).get("names") or {}).items()}
     by_name = {str(v): (g, k) for g, r in names.items() for k, v in r.items()}
     named = set(_CYPHER.findall(text)) | set(needs)  # (:Label) and [:TYPE]; prose is not scanned

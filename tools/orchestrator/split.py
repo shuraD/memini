@@ -1419,20 +1419,8 @@ def plan_flow(
     if waiting:
         msg = f"{top} needs tickets of an earlier flow that are not queued: {', '.join(waiting)}"
         raise ValueError(msg)
-    rows = {key(r): r for r in skeleton.read(doc)[0]}
-    files = {r.target: r.file for r in rows.values() if r.top}
     todo = [x for x in tickets if x.ticket not in queued]  # a partly queued flow is completed
-    args: dict[str, dict[str, Any]] = {}
-    for x in todo:
-        files_of = [rows[k].file for k in x.functions] or [files[top]]
-        args[x.ticket] = {
-            "task_id": x.ticket,
-            "module": Counter(files_of).most_common(1)[0][0],
-            "card_list": x.cards,
-            "deps": x.deps,
-            "sources": [str(path)],
-            "text": _ticket_text(cfg, x, rows, top),
-        }
+    args = _enqueue_args(cfg, top, doc, path, todo)
     # the ready gate sees every ticket first: one refusal queues nothing of the flow
     refused = {t: enqueue.enqueue(cfg, **a, dry=True)[1] for t, a in args.items()}
     if bad := {t: r for t, r in refused.items() if r}:
@@ -1455,6 +1443,44 @@ def plan_flow(
     state.ops_log(cfg, task(version), "split_planned", f"{len(todo)} tickets of {top}")
     agent_inbox.notify(cfg, "vp-rnd", "flow plan from the approved split:\n" + "\n".join(head))
     return head
+
+
+def _enqueue_args(
+    cfg: Config, top: str, doc: Path, path: Path, tickets: Sequence[Line]
+) -> dict[str, dict[str, Any]]:
+    """Return the ``enqueue`` arguments of each ticket of flow ``top``, by ticket id."""
+    rows = {key(r): r for r in skeleton.read(doc)[0]}
+    files = {r.target: r.file for r in rows.values() if r.top}
+    args: dict[str, dict[str, Any]] = {}
+    for x in tickets:
+        files_of = [rows[k].file for k in x.functions] or [files[top]]
+        args[x.ticket] = {
+            "task_id": x.ticket,
+            "module": Counter(files_of).most_common(1)[0][0],
+            "card_list": x.cards,
+            "deps": x.deps,
+            "sources": [str(path)],
+            "text": _ticket_text(cfg, x, rows, top),
+        }
+    return args
+
+
+def check_all(cfg: Config, version: str, doc: Path) -> list[str]:
+    """Return every ready-gate refusal of the approved split's tickets not queued yet; queue none.
+
+    One line per refused ticket (``<ticket> (<flow>): <reasons>``), so all of them are fixed
+    before ``plan --all`` queues the first flow.
+    """
+    path = document(cfg, version)
+    lines = sorted(_approved(cfg, version, doc), key=lambda x: x.order)
+    queued = _queued(cfg)
+    out: list[str] = []
+    for top in dict.fromkeys(x.flow for x in lines):
+        todo = [x for x in lines if x.flow == top and x.ticket and x.ticket not in queued]
+        for t, a in _enqueue_args(cfg, top, doc, path, todo).items():
+            if reasons := enqueue.enqueue(cfg, **a, dry=True)[1]:
+                out.append(f"{t} ({top}): {'; '.join(reasons)}")
+    return out
 
 
 def plan_all(cfg: Config, version: str, doc: Path, *, prefix: str = "", out: str = "") -> list[str]:
@@ -1489,7 +1515,8 @@ def _ticket_text(cfg: Config, line: Line, rows: Mapping[str, skeleton.Row], top:
         cfg,
         sp.ticket_prompt if line.functions else sp.e2e_prompt,
         title=line.name or line.ticket,
-        functions=", ".join(f"{k} {rows[k].file} {rows[k].name}" for k in line.functions),
+        # file and function only: a skeleton row id (T1, A3) reads as a card id (B-019)
+        functions=", ".join(f"{rows[k].file} {rows[k].name}" for k in line.functions),
         cards=enqueue.card_lines(cfg, line.cards) or "none",
         after=_cell(line.deps),
         order=line.label,

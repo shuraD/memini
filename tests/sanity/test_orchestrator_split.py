@@ -785,6 +785,20 @@ def test_plan_all_queues_nothing_of_a_flow_the_ready_gate_refuses_and_names_the_
     assert len(planning.calls) == len({x.ticket for x in split.read(planning.doc)[2] if x.ticket})
 
 
+def test_check_all_lists_the_refusals_of_every_flow_and_queues_nothing(
+    planning: SimpleNamespace,
+) -> None:
+    """plan --all --check: one line per refused ticket across all flows, none queued."""
+    split.approve(planning.cfg, VERSION, "owner 2026-11-26")
+    coding = [x for x in split.read(planning.doc)[2] if x.functions]
+    bad = {next(x.ticket for x in coding if x.flow == f) for f in {x.flow for x in coding}}
+    planning.deny.update(bad)
+    found = split.check_all(planning.cfg, VERSION, planning.sk)
+    assert sorted(x.split(" ")[0] for x in found) == sorted(bad)
+    assert len(bad) > 1
+    assert planning.calls == []
+
+
 class _Proc:
     """A launched task that ends at once, done."""
 

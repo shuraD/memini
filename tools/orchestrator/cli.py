@@ -356,6 +356,12 @@ def _cmd_plan(cfg: config.Config, args: argparse.Namespace) -> int:
     """Plan a batch from a brief file, or queue one flow's tickets from the approved split."""
     if args.brief:
         lines = planner.plan(cfg, Path(args.brief))
+    elif args.version and args.all and args.check:
+        lines = split.check_all(cfg, args.version, _skeleton_doc(cfg, args))
+        for line in lines:
+            print(line)
+        print(f"{len(lines)} ticket(s) refused by the ready gate; nothing queued")
+        return 1 if lines else 0
     elif args.version and args.all:
         lines = split.plan_all(
             cfg, args.version, _skeleton_doc(cfg, args), prefix=args.prefix or "", out=args.out
@@ -1257,6 +1263,9 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     pl.add_argument("--top-caller", help="the flow: <dotted.module>:<function> of the skeleton")
     pl.add_argument(
         "--all", action="store_true", help="with --version: queue every flow in the split's order"
+    )
+    pl.add_argument(
+        "--check", action="store_true", help="with --all: list every ready-gate refusal, queue none"
     )
     pl.add_argument("--prefix", help="with --version: the name of the kept brief file")
     pl.add_argument("--out", default="", help="card lines out of scope, as a brief's out:")
