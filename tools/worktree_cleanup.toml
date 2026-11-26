@@ -1,0 +1,12 @@
+# Worktrees the post-merge cleanup never removes (fnmatch patterns on the full path or the name).
+[worktrees]
+keep = [
+  "*/memini-orchestrator-worktrees*",
+  "*/memini-holdout*",
+  "*/memini-internal*",
+  "*/memini-public-snapshot*",
+]
+# a worktree with a file modified within this many minutes is in use
+quiet_minutes = 30
+# the branch whose merges trigger the cleanup, and the one a removed worktree must be merged into
+main_branch = "main"

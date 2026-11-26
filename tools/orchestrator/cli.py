@@ -43,6 +43,7 @@ from tools.orchestrator import (
     stages,
     state,
     vprnd,
+    withdraw,
 )
 from tools.orchestrator.executor import clean_env
 
@@ -112,6 +113,9 @@ def _cmd_run(cfg: config.Config, args: argparse.Namespace) -> int:
         worker=args.worker,
     )
     return _report(pipeline.run_task(cfg, task))
+
+
+_FREE = ("released", state.WITHDRAWN)  # a record in one of these never blocks the queue
 
 
 def _done(st: state.State, task_id: str) -> bool:
@@ -238,6 +242,7 @@ def run_queue_parallel(
             if e.task_id not in merged
             and e.task_id not in running
             and e.task_id not in failed
+            and not stages.is_withdrawn(cfg, e.task_id)
             and _holdout_ready(cfg, e.task_id)
         ]
         busy = {t: _entry_paths(by_id[t]) for t in running}
@@ -872,7 +877,7 @@ def _blocked(st: state.State, entries: Sequence[state.QueueEntry]) -> set[str]:
     out = set()
     for entry in entries:
         rec = st.task(entry.task_id)
-        if rec and not _done(st, entry.task_id) and rec["status"] not in ("released",):
+        if rec and not _done(st, entry.task_id) and rec["status"] not in _FREE:
             print(f"{entry.task_id}: blocked ({rec['status']}): {rec.get('reason', '')}")
             out.add(entry.task_id)
     return out
@@ -905,7 +910,13 @@ def _batch_done(cfg: config.Config, entries: Sequence[state.QueueEntry], code: i
 
 def _queue_exit(st: state.State, entries: Sequence[state.QueueEntry], failed: set[str]) -> int:
     """Print the queue summary; return 1 on any failure, 3 when entries wait, else 0."""
-    left = [e.task_id for e in entries if not _done(st, e.task_id) and e.task_id not in failed]
+    left = [
+        e.task_id
+        for e in entries
+        if not _done(st, e.task_id)
+        and e.task_id not in failed
+        and (st.task(e.task_id) or {}).get("status") != state.WITHDRAWN
+    ]
     if failed:
         print("failed or blocked: " + ", ".join(sorted(failed)))
     if left:
@@ -955,7 +966,9 @@ def _run_queue_serial(cfg: config.Config, args: argparse.Namespace) -> int:
                     st.mark_done(entry.task_id)
                 continue
             rec = st.task(entry.task_id)
-            if rec and rec["status"] not in ("released",):
+            if rec and rec["status"] == state.WITHDRAWN:
+                continue  # closed for good: neither run nor a blocker
+            if rec and rec["status"] not in _FREE:
                 print(f"{entry.task_id}: blocked ({rec['status']}): {rec.get('reason', '')}")
                 return 1
             missing = [d for d in _deps(entry) if not _done(st, d)]
@@ -1009,7 +1022,9 @@ def _entry_label(st: state.State, tasks: dict[str, Any], e: state.QueueEntry) ->
     missing = [d for d in _deps(e) if not _done(st, d)]
     if _done(st, e.task_id):
         return "done"
-    if rec and rec["status"] not in ("released",):
+    if rec and rec["status"] == state.WITHDRAWN:
+        return f"withdrawn ({str(rec.get('reason', ''))[:120]})"
+    if rec and rec["status"] not in _FREE:
         label = {"disputed": "disputed", "active": "active"}.get(rec["status"], "blocked")
         return label + f" ({rec['status']}: {str(rec.get('reason', ''))[:120]})"
     if missing:
@@ -1079,7 +1094,10 @@ def _set_aside(cfg: config.Config, task_id: str) -> None:
         )
 
 
-def _cmd_release(cfg: config.Config, args: argparse.Namespace) -> int:
+def _cmd_release(cfg: config.Config, args: argparse.Namespace) -> int:  # noqa: PLR0911
+    if stages.is_withdrawn(cfg, args.task_id):
+        print(f"{args.task_id}: withdrawn is final; only the owner reopens")
+        return 1
     if args.stage != config.CODE_STAGE:
         rec = stages.StageState(cfg, stages.stage(cfg, args.stage).name)
         try:
@@ -1106,6 +1124,16 @@ def _cmd_release(cfg: config.Config, args: argparse.Namespace) -> int:
         print(f"{args.task_id}: not released: {exc}")
         return 1
     print(f"{args.task_id}: released")
+    return 0
+
+
+def _cmd_withdraw(cfg: config.Config, args: argparse.Namespace) -> int:
+    try:
+        cancelled = withdraw.withdraw(cfg, args.task_id, args.by, args.reason)
+    except state.BusyError as exc:
+        print(f"{args.task_id}: not withdrawn: {exc}")
+        return 1
+    print(f"{args.task_id}: withdrawn ({len(cancelled)} open move(s) cancelled)")
     return 0
 
 
@@ -1163,6 +1191,10 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     rel.add_argument("task_id")
     rel.add_argument("--reason", default="released by the owner")
     rel.add_argument("--stage", default=config.CODE_STAGE, help="the task's stage (default code)")
+    wd = add("withdraw", "close a ticket for good: never run again, open moves cancelled")
+    wd.add_argument("task_id")
+    wd.add_argument("--by", required=True, help="the role that withdraws it")
+    wd.add_argument("--reason", required=True, help="why the ticket is closed")
     eq = add("enqueue", "add a ticket from cards; the ready gate decides (the only way to queue)")
     eq.add_argument("task_id")
     eq.add_argument("--file", required=True, help="the module the ticket writes")
@@ -1323,6 +1355,7 @@ _COMMANDS = {
     "land": _cmd_land,
     "move": _cmd_move,
     "move-cancel": _cmd_move_cancel,
+    "withdraw": _cmd_withdraw,
     "move-done": _cmd_move_done,
     "doc-fix": _cmd_doc_fix,
     "doc-drift": _cmd_doc_drift,

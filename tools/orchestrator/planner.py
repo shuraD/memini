@@ -291,10 +291,10 @@ def _supersede(cfg: Config, old: enqueue.Ticket, reason: str, move_id: str) -> N
             path.write_text("\n".join(marked) + "\n", encoding="utf-8")
     for stage in cfg.stages:  # a stage that already passed the ticket must take the new one
         rec = stages.StageState(cfg, stage.name)
-        if rec.status(task_id) is not None:
+        if rec.status(task_id) not in (None, stages.WITHDRAWN):
             rec.set(task_id, stages.RELEASED, reason)
     st = state.State(cfg)
-    if st.task(task_id) is not None:
+    if st.task(task_id) is not None and not stages.is_withdrawn(cfg, task_id):
         st.update(task_id, "released", reason=reason)
     # the disputed run keeps its worktree and branch: the new ticket's run must find none
     gitops.set_aside(cfg.repo, cfg.worktrees_dir, cfg.branch_prefix, task_id, f"sup-{move_id}")
@@ -387,6 +387,8 @@ def reissue(  # noqa: PLR0911
         agent_inbox.notify(cfg, "vp-rnd", why, "planner")
         moves.post(cfg, task, sender="planner", to="vp-rnd", kind="ask", text=why)
         return "no owner words: asked vp-rnd"
+    if stages.is_withdrawn(cfg, task):
+        return f"{task} is withdrawn: nothing is reissued"
     done = state.ops_count(cfg, task, "reissued")
     machine = words == cfg.standing_reissue_words or words.startswith(
         ("vp-rnd decision", "architect decision")

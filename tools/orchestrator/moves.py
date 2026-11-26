@@ -112,6 +112,11 @@ def for_task(cfg: Config, task: str, kind: str) -> list[Move]:
     return [r for r in _read(cfg) if r["task"] == task and r["kind"] == kind]
 
 
+def open_for_task(cfg: Config, task: str) -> list[Move]:
+    """Return every open move of ``task``, of any kind, oldest first."""
+    return [r for r in _read(cfg) if r["task"] == task and r["status"] not in FINISHED]
+
+
 def supersede(
     cfg: Config, task: str, kinds: Sequence[str], by: str, keep: Sequence[str] = ()
 ) -> list[str]:
@@ -252,10 +257,16 @@ def finish_tool(cfg: Config, move_id: str, result: str, by: str) -> str:
     why = f"tool fixed ({move_id}): {result}"
     for stage in cfg.stages:  # a stage that stopped on the broken tool takes the task again
         rec = stages.StageState(cfg, stage.name)
-        if rec.status(move["task"]) not in (None, stages.ACTIVE, stages.DONE, stages.RELEASED):
+        if rec.status(move["task"]) not in (
+            None,
+            stages.ACTIVE,
+            stages.DONE,
+            stages.RELEASED,
+            stages.WITHDRAWN,
+        ):
             rec.set(move["task"], stages.RELEASED, why)
     st = state.State(cfg)
-    if st.task(move["task"]) is not None:
+    if st.task(move["task"]) is not None and not stages.is_withdrawn(cfg, move["task"]):
         st.update(move["task"], "released", reason=why)
     return str(move["task"])
 

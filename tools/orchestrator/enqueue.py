@@ -23,7 +23,7 @@ from typing import Any
 
 import yaml
 
-from tools.orchestrator import agent_inbox, engine, gates, gitops, state
+from tools.orchestrator import agent_inbox, engine, gates, gitops, stages, state
 from tools.orchestrator.config import Config
 
 _FIELDS = 5
@@ -467,6 +467,10 @@ def enqueue(
     """Build the ticket (from its cards and ``top_caller``, or the fix ``text``), gate, queue it."""
     queue = cfg.stages[0].queue
     earlier = read_tickets(queue)
+    if stages.is_withdrawn(cfg, task_id):
+        return Ticket(task_id, module, tuple(deps), "", ""), [
+            f"{task_id} is withdrawn; withdrawn is final, use a new task id"
+        ]
     if any(t.id == task_id for t in earlier):
         return Ticket(task_id, module, tuple(deps), "", ""), [f"{task_id} is already queued"]
     body = text or ticket_text(cfg, card_list, top_caller)

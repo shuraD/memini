@@ -29,6 +29,7 @@ from tools.orchestrator import schedule, state
 from tools.orchestrator.config import CODE_STAGE, Config, StageSpec, code_queue_for
 
 ACTIVE, DONE, RELEASED = "active", "done", "released"
+WITHDRAWN = state.WITHDRAWN  # closed for good: skipped, never a blocker
 _FIELDS = 5  # id, module, depends_on, sources, task text (at least one word)
 
 
@@ -149,7 +150,9 @@ def upstream_pending(cfg: Config) -> list[str]:
         def status(task_id: str, rec: dict[str, Any] = records) -> str | None:
             return (rec.get(task_id) or {}).get("status")
 
-        failed = {i.task_id for i in items if status(i.task_id) not in (None, DONE, RELEASED)}
+        failed = {
+            i.task_id for i in items if status(i.task_id) not in (None, DONE, RELEASED, WITHDRAWN)
+        }
         out += [
             f"{s.name}/{i.task_id}"
             for i in items
@@ -209,12 +212,15 @@ def run_stage(
             ids = {i.task_id for i in items}
             done = {i.task_id for i in items if rec.status(i.task_id) == DONE}
             blocked = {
-                i.task_id for i in items if rec.status(i.task_id) not in (None, DONE, RELEASED)
+                i.task_id
+                for i in items
+                if rec.status(i.task_id) not in (None, DONE, RELEASED, WITHDRAWN)
             }
+            skipped = {i.task_id for i in items if rec.status(i.task_id) == WITHDRAWN}
             cands = [
                 schedule.Candidate(i.task_id, (), tuple(d for d in i.depends_on if d in ids))
                 for i in items
-                if i.task_id not in done | blocked | failed | set(running)
+                if i.task_id not in done | blocked | failed | skipped | set(running)
             ]
             by_id = {i.task_id: i for i in items}
             for task_id in schedule.pick(
@@ -233,9 +239,9 @@ def run_stage(
 
 def _exit(name: str, items: Sequence[StageItem], rec: StageState, failed: set[str]) -> int:
     statuses = {i.task_id: rec.status(i.task_id) for i in items}
-    bad = sorted(t for t, s in statuses.items() if s not in (None, DONE, RELEASED)) or sorted(
-        failed
-    )
+    bad = sorted(
+        t for t, s in statuses.items() if s not in (None, DONE, RELEASED, WITHDRAWN)
+    ) or sorted(failed)
     left = [t for t, s in statuses.items() if s in (None, RELEASED) and t not in failed]
     if bad:
         print(f"{name}: failed or blocked: " + ", ".join(bad))
@@ -266,6 +272,8 @@ def status_lines(cfg: Config) -> list[str]:
             ]
             if status == DONE:
                 label = "done"
+            elif status == WITHDRAWN:
+                label = f"withdrawn ({str(r.get('reason', ''))[:120]})" if r else WITHDRAWN
             elif status not in (None, RELEASED):
                 label = f"{status} ({str(r.get('reason', ''))[:120]})" if r else str(status)
             elif waits:
@@ -274,3 +282,11 @@ def status_lines(cfg: Config) -> list[str]:
                 label = "ready"
             lines.append(f"  {i.task_id}: {label}")
     return lines
+
+
+def is_withdrawn(cfg: Config, task_id: str) -> bool:
+    """Return True when the task was withdrawn in the code state or in any stage."""
+    rec = state.State(cfg).task(task_id)
+    if rec and rec["status"] == WITHDRAWN:
+        return True
+    return any(StageState(cfg, s.name).status(task_id) == WITHDRAWN for s in cfg.stages)

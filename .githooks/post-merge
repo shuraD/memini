@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# After a merge on main: remove finished worktrees (never fails the merge).
+cd "$(git rev-parse --show-toplevel)" || exit 0
+"${MEMINI_PYTHON:-.venv/bin/python}" -m tools.worktree_cleanup || true
+exit 0

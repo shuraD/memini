@@ -23,6 +23,7 @@ from tools.orchestrator.config import Config
 
 ACTIVE = "active"
 DONE_STATUSES = frozenset({"merged"})
+WITHDRAWN = "withdrawn"  # closed for good: nothing runs, re-runs or counts it as a blocker
 
 
 class BusyError(RuntimeError):
@@ -172,7 +173,7 @@ class State:
                     msg = f"paths overlap the active task {other}: {', '.join(rec['paths'])}"
                     raise WipConflictError(msg)
             prev = data["tasks"].get(task_id, {})
-            if prev.get("status") in DONE_STATUSES:
+            if prev.get("status") in DONE_STATUSES | {WITHDRAWN}:
                 msg = f"task {task_id} is already {prev['status']}"
                 raise WipConflictError(msg)
             history = [*prev.get("history", []), {"status": ACTIVE, "at": _now()}]
@@ -194,6 +195,17 @@ class State:
             if status:
                 rec["status"] = status
                 rec["history"].append({"status": status, "at": _now(), **info})
+            self._write(data)
+
+    def withdraw(self, task_id: str, reason: str) -> None:
+        """Record ``task_id`` as withdrawn (one that never ran gets a record); history is kept."""
+        with locked(self.lock):
+            data = self._read()
+            rec = data["tasks"].setdefault(
+                task_id, {"worker": "", "paths": [], "history": [], "status": WITHDRAWN}
+            )
+            rec.update(status=WITHDRAWN, reason=reason)
+            rec["history"].append({"status": WITHDRAWN, "at": _now(), "reason": reason})
             self._write(data)
 
     def queue_done(self) -> list[str]:
