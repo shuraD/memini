@@ -283,6 +283,9 @@ class _Job:
             problems += self._spec_problems()
         if problems or not tests:
             return problems, tests
+        sources = {t: (self.wt / t).read_text(encoding="utf-8") for t in tests}
+        if cross := spec.cross_import_problems(sources):
+            return cross, tests
         return self._test_problems(tests), tests
 
     def _file_problems(self) -> tuple[list[str], list[str]]:

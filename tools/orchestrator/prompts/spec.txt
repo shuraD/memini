@@ -77,6 +77,9 @@ size: <estimated lines and hours>
      sys.stdout): pytest itself uses it. To prove code does not read something, record the
      calls with monkeypatch only around the call under test.
    - Do not change any existing file. Do not write any implementation code.
+   - Each hidden test file must be self-contained: it may not import another test file of the
+     slice (the hold-out step renames sealed test modules, so the import breaks); copy shared
+     helpers into each file or write one file. A spec with such an import is refused.
    - Contract first: from a task you depend on, use only its contract (types, protocols,
      errors, fakes named in its spec). Where the behaviour of that task's code is needed and
      the code is not built yet, use the contract's fake or a fake defined in your test, so

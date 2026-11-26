@@ -12,6 +12,7 @@ out, so the QA agent and the audit never see it.
 
 from __future__ import annotations
 
+import ast
 import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
@@ -237,4 +238,40 @@ def check(
         )
         if not found:
             problems.append(f"reference {spec.reference!r} is not a branch of a local repository")
+    return problems
+
+
+def imported_names(source: str) -> set[str]:
+    """Return every dotted-name component a module imports (``from a.b import c`` -> a, b, c)."""
+    names: set[str] = set()
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return names
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                names.update(alias.name.split("."))
+        elif isinstance(node, ast.ImportFrom):
+            names.update((node.module or "").split("."))
+            names.update(alias.name for alias in node.names)
+    return names
+
+
+def cross_import_problems(sources: Mapping[str, str]) -> list[str]:
+    """Return a problem per hidden test file that imports another test file of the slice.
+
+    The hold-out step renames sealed test modules (a name the slice already has gets a
+    ``test_hold_`` prefix), so such an import breaks; each file must be self-contained.
+    """
+    stems = {path.rsplit("/", 1)[-1].removesuffix(".py"): path for path in sources}
+    problems = []
+    for path, source in sorted(sources.items()):
+        for name in sorted(imported_names(source) & stems.keys()):
+            if stems[name] != path:
+                problems.append(
+                    f"{path} imports the test module {name} of the same slice: the hold-out "
+                    "step renames sealed test modules, so each hidden test file must be "
+                    "self-contained (copy shared helpers in, or use one file)"
+                )
     return problems
