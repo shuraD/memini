@@ -933,3 +933,26 @@ def test_cli_split_commands_exit_0_on_success_and_2_on_refusal(
     assert cli.main(["split", "--version", VERSION]) == 0
     assert cli.main(["split-approve", "--version", VERSION, "--words", "no date"]) == 2
     assert cli.main(["split-approve", "--version", VERSION, "--words", "owner 2026-11-26"]) == 0
+
+
+def test_a_dependency_missing_from_the_queue_blocks_until_merged(cfg: config.Config) -> None:
+    """B-orchestrator-030: a closing ticket whose ticket is not queued (refused at enqueue) waits,
+    and status names the missing ticket; once that ticket merges, the closing ticket starts."""
+    queue = cfg.stages[0].queue
+    queue.write_text(
+        "A src/memini/a.py - - x Order: 1.001\nE2E src/memini/e.py A,GONE - x Order: 1.002\n",
+        encoding="utf-8",
+    )
+    rec = stages.StageState(cfg, cfg.stages[0].name)
+    started: list[str] = []
+
+    def launch(item: stages.StageItem) -> _Proc:
+        started.append(item.task_id)
+        return _Proc(lambda: rec.set(item.task_id, stages.DONE))
+
+    code = stages.run_stage(cfg, cfg.stages[0].name, workers=2, launch=launch, pause=0.0)
+    assert (started, code) == (["A"], 3)
+    assert "  E2E: waiting on GONE (not queued)" in stages.status_lines(cfg)
+    state.State(cfg).mark_done("GONE")
+    stages.run_stage(cfg, cfg.stages[0].name, workers=2, launch=launch, pause=0.0)
+    assert started == ["A", "E2E"]

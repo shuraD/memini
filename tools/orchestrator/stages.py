@@ -194,9 +194,10 @@ def run_stage(
 ) -> int:
     """Run stage ``name``'s queue with up to ``workers`` tasks at once; return the exit code.
 
-    A task starts when its dependencies that are in this queue are done here (an agent may
-    read their output). A failed task holds back only its dependents. The queue is re-read
-    every round, so lines added while the loop runs are picked up.
+    A task starts when each dependency is done here (an agent may read its output) or, when it
+    is not in this queue, merged on main; a dependency that is neither waits (B-030). A failed
+    task holds back only its dependents. The queue is re-read every round, so lines added while
+    the loop runs are picked up.
     """
     rec = StageState(cfg, name)
     with stage_active(cfg, name):
@@ -220,11 +221,14 @@ def run_stage(
                 if rec.status(i.task_id) not in (None, DONE, RELEASED, WITHDRAWN)
             }
             skipped = {i.task_id for i in items if rec.status(i.task_id) == WITHDRAWN}
+            # a dependency outside this queue is met only once it is merged (B-orchestrator-030:
+            # a missing ticket blocks its dependents, it is never skipped)
+            met = done | _merged_outside(cfg, items, ids)
             cands = [
                 schedule.Candidate(
                     i.task_id,
                     (),
-                    tuple(d for d in i.depends_on if d in ids),
+                    i.depends_on,
                     schedule.order_key(i.title),
                 )
                 for i in items
@@ -233,7 +237,7 @@ def run_stage(
             by_id = {i.task_id: i for i in items}
             for task_id in schedule.pick(
                 cands,
-                merged=done,
+                merged=met,
                 running=dict.fromkeys(running, ()),
                 free=workers - len(running),
             ):
@@ -243,6 +247,12 @@ def run_stage(
                 break
             time.sleep(pause)
     return _exit(name, items, rec, failed)
+
+
+def _merged_outside(cfg: Config, items: Sequence[StageItem], ids: set[str]) -> set[str]:
+    """Return the dependencies of ``items`` that are not in this queue and are merged on main."""
+    st = state.State(cfg)
+    return {d for i in items for d in i.depends_on if d not in ids and st.is_merged(d)}
 
 
 def _exit(name: str, items: Sequence[StageItem], rec: StageState, failed: set[str]) -> int:
@@ -272,11 +282,14 @@ def status_lines(cfg: Config) -> list[str]:
         records = rec.records()
         lines.append(f"stage {s.name} -> {s.next}: {s.queue} ({len(items)} entries)")
         ids = {i.task_id for i in items}
+        merged = _merged_outside(cfg, items, ids)
         for i in items:
             r = records.get(i.task_id)
             status = r["status"] if r else None
             waits = [
-                d for d in i.depends_on if d in ids and (records.get(d) or {}).get("status") != DONE
+                d if d in ids else f"{d} (not queued)"
+                for d in i.depends_on
+                if (records.get(d) or {}).get("status") != DONE and d not in merged
             ]
             if status == DONE:
                 label = "done"

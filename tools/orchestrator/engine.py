@@ -232,6 +232,7 @@ def rules_text(cfg: Config, top_caller: str = "") -> str:
             f"- dunder attributes allowed: {join(cfg.ast_dunder_allow)}; others are refused",
             f"- imports allowed: {join(cfg.import_allow)} (plus memini and the declared "
             "dependencies)",
+            f"- imports never allowed, even when a dependency names them: {join(cfg.import_never)}",
             f"- forbidden names: {join(cfg.forbidden_names)}",
             f"- in {join(cfg.graph_name_paths)} a NEW file may not hold a string literal equal to "
             "a name of config/graph_schema.yaml; use the typed names",
