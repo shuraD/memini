@@ -295,3 +295,22 @@ def test_the_planner_prompt_asks_for_the_failed_check_to_pass() -> None:
     """Rule: the acceptance wording names the check that failed now passing."""
     text = (ROOT / "tools/orchestrator/prompts/planner_fix.txt").read_text()
     assert "the check that failed now passes" in text
+
+
+def test_a_fix_the_ready_gate_refuses_is_asked_again_with_the_refusal(cfg: config.Config) -> None:
+    """B-orchestrator-046: a refused fix was a dead end (baseline-03-15, -06-02 cited old files
+    by bare path); the Planner now gets one more try that names the refusal."""
+    bad = json.loads(FIX)
+    bad["context"] = "the old tools/extract_entities.py did it"
+    prompts: list[str] = []
+
+    def ask(prompt: str) -> str:
+        prompts.append(prompt)
+        return FIX if "refused by the ready gate" in prompt else json.dumps(bad)
+
+    result = planner.reissue(cfg, _dispute(cfg), ask)
+    assert result.startswith("reissued"), result
+    (again,) = [p for p in prompts if "refused by the ready gate" in p]
+    assert "tools/extract_entities.py does not exist on main" in again
+    always = planner.reissue(cfg, _dispute(cfg, task="T-8"), lambda _p: json.dumps(bad))
+    assert always.startswith("refused by the ready gate")

@@ -448,9 +448,31 @@ def reissue(  # noqa: PLR0911
         asked = _validate(cfg, move, old, ask)
         if asked:
             return f"validated: {asked}"
-    prompt = engine.render(
-        cfg, "planner_fix", ticket=old.text, reason=move["text"], owner_words=words
-    )
+    found: list[str] = []
+    for _ in range(2):  # a fix the ready gate refuses gets one more try with the refusal
+        said = _reissue(cfg, move, old, queue=queue, words=words, ask=ask, refused=found)
+        if isinstance(said, str):
+            return said
+        found = said
+    return "refused by the ready gate: " + "; ".join(found)
+
+
+def _reissue(
+    cfg: Config,
+    move: moves.Move,
+    old: enqueue.Ticket,
+    *,
+    queue: Path,
+    words: str,
+    ask: Callable[[str], str] | None,
+    refused: list[str],
+) -> str | list[str]:
+    """Ask the Planner for a fix and queue it; return the outcome, or the ready gate's refusal."""
+    task = move["task"]
+    reason = move["text"]
+    if refused:  # B-orchestrator-046: a refused fix was a dead end; the Planner sees why
+        reason += "\n" + engine.render(cfg, "planner_fix_refused", refused="; ".join(refused))
+    prompt = engine.render(cfg, "planner_fix", ticket=old.text, reason=reason, owner_words=words)
     try:
         fix = json.loads(
             re.findall(r"\{.*\}", (ask or (lambda q: _ask(cfg, q)))(prompt), re.DOTALL)[0]
@@ -473,7 +495,7 @@ def reissue(  # noqa: PLR0911
     others = [t for t in enqueue.read_tickets(queue) if t.id != task]
     found = enqueue.problems(cfg, ticket, others)
     if found:
-        return "refused by the ready gate: " + "; ".join(found)
+        return found
     _supersede(cfg, old, f"cannot be built as written, move {move['id']}", move["id"])
     _, found = enqueue.enqueue(
         cfg,

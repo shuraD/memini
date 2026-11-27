@@ -1,0 +1,3 @@
+Your last fix for this ticket was refused by the ready gate: $refused
+Name only files that exist on main or that this ticket creates; cite the old code only as
+(old code: <path>). Write the fix again without those problems.
