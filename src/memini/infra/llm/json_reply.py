@@ -1,6 +1,7 @@
 """JSON replies of an LLM: ask for JSON, parse it, salvage partial lists, validate a schema.
 
-Skeleton (SK-3): every function is a stub; later tasks implement them.
+Skeleton (SK-3): ask_json and aask_json are implemented; the others are stubs that
+later tasks implement.
 """
 
 from __future__ import annotations
@@ -18,6 +19,30 @@ class JsonResult:
     errors: list[str] = field(default_factory=list)
 
 
+_NO_VALUE = "no usable JSON value after the corrective re-ask"
+
+
+def _corrective_prompt(prompt: str, errors: list[str]) -> str:
+    """Build the re-ask text from ``prompt`` and the first ``errors``; return prompt plus errors.
+
+    The result always differs from ``prompt``: the errors follow it after a blank line,
+    one per line, so the model sees what was wrong with its first reply.
+    """
+    return "\n".join([prompt, "", *errors])
+
+
+def _combine(first: JsonResult, second: JsonResult) -> JsonResult:
+    """Merge the ``first`` failed attempt with the ``second`` attempt; return the final result.
+
+    The value comes only from ``second`` (never invented); the errors list the first
+    attempt's problems, then the second's, plus a closing message when no value was got.
+    """
+    errors = [*first.errors, *second.errors]
+    if second.value is None:
+        errors.append(_NO_VALUE)
+    return JsonResult(value=second.value, errors=errors)
+
+
 def ask_json(
     ask: Callable[[str], str],
     prompt: str,
@@ -25,8 +50,17 @@ def ask_json(
     *,
     key: str | None = None,
 ) -> JsonResult:
-    """Ask ``ask`` with ``prompt`` for JSON matching ``schema`` and return the parsed result."""
-    raise NotImplementedError
+    """Ask ``ask`` with ``prompt`` for JSON matching ``schema`` (and ``key``); return a JsonResult.
+
+    When the first reply gives no usable value, ``ask`` is called once more with a
+    corrective prompt holding ``prompt`` and the first errors. Exceptions of ``ask``
+    propagate unchanged.
+    """
+    first = parse_json(ask(prompt), schema, key=key)
+    if first.value is not None:
+        return first
+    reply = ask(_corrective_prompt(prompt, first.errors))
+    return _combine(first, parse_json(reply, schema, key=key))
 
 
 async def aask_json(
@@ -36,8 +70,16 @@ async def aask_json(
     *,
     key: str | None = None,
 ) -> JsonResult:
-    """Await ``ask`` with ``prompt`` for JSON matching ``schema`` and return the parsed result."""
-    raise NotImplementedError
+    """Await ``ask`` with ``prompt`` for JSON matching ``schema`` and ``key``; return a JsonResult.
+
+    Same flow as ``ask_json``: at most one corrective re-ask, exceptions of ``ask``
+    propagate unchanged.
+    """
+    first = parse_json(await ask(prompt), schema, key=key)
+    if first.value is not None:
+        return first
+    reply = await ask(_corrective_prompt(prompt, first.errors))
+    return _combine(first, parse_json(reply, schema, key=key))
 
 
 def parse_json(
