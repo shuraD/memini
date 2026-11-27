@@ -389,7 +389,8 @@ class _Job:
             f"{SPEC_FILE} interface: {h}: the coder may not write this, so the spec may not require it"  # noqa: E501
             for h in self._deny_hits(str(sp.header.get("interface", "")))
         ]
-        problems += split.off_skeleton(self.cfg, item.task_id, str(sp.header.get("interface", "")))
+        interface = str(sp.header.get("interface", ""))
+        problems += split.off_skeleton(self.cfg, item.task_id, interface, sp.paths)
         return problems + spec.check(self.cfg, sp, item.task_id, known_ids(self.cfg))
 
     def _top_caller(self) -> str:
@@ -423,9 +424,10 @@ class _Job:
         if not gates.defines_tests(self.wt, tests):
             return ["the test files define no test function"]
         found: list[str] = []
-        for rel in tests:
-            text = (self.wt / rel).read_text(encoding="utf-8")
+        texts = {rel: (self.wt / rel).read_text(encoding="utf-8") for rel in tests}
+        for rel, text in texts.items():
             found += [f"{rel}: {p}: reword the test without it" for p in self._deny_hits(text)]
+        found += split.stub_claims(cfg, self.item.task_id, texts)
         if found:
             return found
         python = gates.python_for(cfg, self.wt)

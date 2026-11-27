@@ -2162,3 +2162,17 @@ def test_the_coders_unformatted_file_is_formatted_before_the_gates(
     assert out.status == "merged", out.reason
     merged = _git(env["repo"], "show", f"main:{IMPL}")
     assert merged == "def add(a, b):\n    return a + b"
+
+
+def test_a_restart_with_the_same_spec_reuses_the_sealed_qa_tests(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Owner 2026-11-27 ("go": keep QA's sealed tests on a restart when the spec hasn't
+    changed): a restart pays the coder, not QA, again (baseline-01-03 paid QA three times)."""
+    _plan(env, monkeypatch, coder=[{"stdout": ""}, {"stdout": ""}, *_coder({IMPL: GOOD})])
+    cfg = _cfg(env)
+    assert pipeline.run_task(cfg, _task(env)).status == "rejected"
+    assert cli.main(["release", TASK, "--config-json", json.dumps(_overrides(env))]) == 0
+    assert pipeline.run_task(cfg, _task(env)).status == "merged"
+    assert len(_prompts(env, "qa")) == 1
+    assert state.ops_count(cfg, TASK, "qa_reused") == 1

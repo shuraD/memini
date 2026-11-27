@@ -1465,7 +1465,9 @@ def built(cfg: Config, task_id: str) -> tuple[str, ...]:
 _DEFINED = re.compile(r"\b(?:def\s+([A-Za-z]\w*)\s*\(|class\s+([A-Za-z]\w*))")
 
 
-def off_skeleton(cfg: Config, task_id: str, interface: str) -> list[str]:
+def off_skeleton(
+    cfg: Config, task_id: str, interface: str, own_paths: Sequence[str] = ()
+) -> list[str]:
     """Return the names and modules an interface uses that no skeleton row and no file on main has.
 
     B-orchestrator-049: baseline-01-04, -17-03 and -25-08 asked for names no ticket builds, and
@@ -1485,12 +1487,65 @@ def off_skeleton(cfg: Config, task_id: str, interface: str) -> list[str]:
                     f"interface names {name}, which neither the approved skeleton nor main has: "
                     "use the skeleton's own names, or depend on the ticket that builds it"
                 )
-        out += _unknown_modules(cfg, interface, files)
+        mine = next(x for x in lines if x.ticket == task_id)
+        by_key = {key(r): r for r in rows}
+        own = {by_key[k].file for k in mine.functions if k in by_key} | set(own_paths)
+        out += _unknown_modules(cfg, interface, files, own)
         return out
     return []
 
 
-def _unknown_modules(cfg: Config, text: str, files: set[str]) -> list[str]:
+def stub_claims(cfg: Config, task_id: str, tests: Mapping[str, str]) -> list[str]:
+    """Return the hidden tests that assert another ticket's skeleton row is still a stub.
+
+    B-orchestrator-049 (baseline-01-03): a test that a function another ticket builds still
+    raises NotImplementedError fails as soon as that ticket merges, whatever the coder does.
+    """
+    for sk, lines in _approved_splits(cfg):
+        if not any(x.ticket == task_id for x in lines):
+            continue
+        rows, _ = skeleton.read(sk)
+        by_key = {key(r): r for r in rows}
+        theirs = {
+            by_key[k].name.rsplit(".", 1)[-1]
+            for x in lines
+            if x.ticket != task_id
+            for k in x.functions
+            if k in by_key
+        }
+        out = []
+        for rel, text in tests.items():
+            try:
+                tree = ast.parse(text)
+            except SyntaxError:
+                continue  # the lint step reports it
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                    continue
+                if "NotImplementedError" not in (ast.get_source_segment(text, node) or ""):
+                    continue
+                used = {
+                    n.id
+                    if isinstance(n, ast.Name)
+                    else n.attr
+                    if isinstance(n, ast.Attribute)
+                    else str(n.value)
+                    for n in ast.walk(node)
+                    if isinstance(n, ast.Name | ast.Attribute)
+                    or (isinstance(n, ast.Constant) and isinstance(n.value, str))
+                }
+                out += [
+                    f"{rel}::{node.name} asserts that {name}, which another ticket builds, is "
+                    "still a stub: test only what this ticket builds"
+                    for name in sorted(used & theirs)
+                ]
+        return out
+    return []
+
+
+def _unknown_modules(
+    cfg: Config, text: str, files: set[str], own: Collection[str] = ()
+) -> list[str]:
     """Return a problem per dotted module of the package that is no file on main or in ``files``."""
     roots = [PurePosixPath(r.rstrip("/")).parent for r in cfg.module_roots]
     if not roots:
@@ -1510,6 +1565,11 @@ def _unknown_modules(cfg: Config, text: str, files: set[str]) -> list[str]:
             out.append(
                 f"interface names module {dotted}, which neither the approved skeleton nor main "
                 "has: use the skeleton's files, or depend on the ticket that creates it"
+            )
+        elif n < len(parts) and parts[n].startswith("_") and own and f"{base}.py" not in own:
+            out.append(  # baseline-01-04: memory._embed_whole in another ticket's file
+                f"interface puts the private helper {dotted} in {base}.py, a file of another "
+                "ticket: keep helpers in this ticket's own files"
             )
     return out
 

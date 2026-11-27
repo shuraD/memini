@@ -16,6 +16,7 @@ under test with its own environment, built by ``setup`` from the lock file.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import os
 import re
@@ -631,22 +632,22 @@ class _Run:
         cfg = self.cfg
         protected = [*cfg.protected, "**/conftest.py"]
         failures = "none (first attempt)"
+        first = self._qa_prompt(failures, protected)
+        key = hashlib.sha256(first.encode()).hexdigest()[:16]
+        cached = self._qa_cached(key)
         for attempt in (1, 2):
-            prompt = engine.render(
-                cfg,
-                "qa",
-                task_id=self.task_id,
-                spec=self.sp.text(),
-                cards=self._ticket_cards()[1],
-                rules=engine.rules_text(cfg, self.sp.top_caller),
-                failures=failures,
-                forbidden_paths=self._forbidden(protected),
-            )
-            self._agent("qa", prompt, self.wt, cfg.qa_allow, protected)
-            left = self._leftovers(cfg.qa_allow, protected)
-            if left:
-                raise _Stop(REJECTED, "QA: " + "; ".join(left))
-            self._autoformat(cfg.qa_allow)  # QA's new files, before they are sealed
+            if cached and attempt == 1:  # the same prompt sealed these tests in an earlier run
+                for rel, text in cached.items():
+                    (self.wt / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (self.wt / rel).write_text(text, encoding="utf-8")
+                state.ops_log(cfg, self.task_id, "qa_reused", f"sealed QA tests {key} reused")
+            else:
+                prompt = first if attempt == 1 else self._qa_prompt(failures, protected)
+                self._agent("qa", prompt, self.wt, cfg.qa_allow, protected)
+                left = self._leftovers(cfg.qa_allow, protected)
+                if left:
+                    raise _Stop(REJECTED, "QA: " + "; ".join(left))
+                self._autoformat(cfg.qa_allow)  # QA's new files, before they are sealed
             qa_sha = gitops.snapshot(
                 self.wt, f"{self.task_id}: QA acceptance tests (sealed)", self.ident
             )
@@ -676,7 +677,44 @@ class _Run:
         res = gates.run_tests(cfg, self.ex, run, files, gates.Profile("defaults", {}))
         if res.code == 0:
             raise _Stop(REJECTED, "the QA tests pass on the base without any implementation")
+        self._qa_keep(key, qa_sha, files)
         return qa_sha, files
+
+    def _qa_prompt(self, failures: str, protected: list[str]) -> str:
+        return engine.render(
+            self.cfg,
+            "qa",
+            task_id=self.task_id,
+            spec=self.sp.text(),
+            cards=self._ticket_cards()[1],
+            rules=engine.rules_text(self.cfg, self.sp.top_caller),
+            failures=failures,
+            forbidden_paths=self._forbidden(protected),
+        )
+
+    def _qa_cached(self, key: str) -> dict[str, str]:
+        """Return the QA tests an earlier run sealed for the same prompt (owner 2026-11-27).
+
+        A restart with an unchanged spec, cards and rules reuses them instead of paying QA to
+        write them again; they pass every check a new set passes.
+        """
+        root = self.run_dir / "qa-sealed" / key
+        if not root.is_dir():
+            return {}
+        return {
+            p.relative_to(root).as_posix(): p.read_text(encoding="utf-8")
+            for p in sorted(root.rglob("*"))
+            if p.is_file()
+        }
+
+    def _qa_keep(self, key: str, qa_sha: str, files: list[str]) -> None:
+        root = self.run_dir / "qa-sealed" / key
+        for rel in files:
+            dest = root / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(
+                gitops.git(self.repo, "show", f"{qa_sha}:{rel}").stdout, encoding="utf-8"
+            )
 
     def _reveal_holdout(self, qa_sha: str, files: list[str]) -> tuple[str, list[str]]:
         """Copy the hold-out tests into the slice as ordinary tests (owner 2026-11-17).
