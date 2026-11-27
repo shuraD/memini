@@ -225,6 +225,10 @@ def _rows() -> list[tuple[str, str, str, str]]:
 ROWS = _rows()
 BY_ID = {r[0]: r for r in ROWS}
 NEW_IDS = [r[0] for r in ROWS if r[0] not in ON_MAIN]
+# the new rows a later ticket has implemented (no longer stubs): baseline-01-08 (S01 setting).
+# They stay in NEW_IDS; only the stub-only checks skip them.
+IMPLEMENTED = frozenset({"S01"})
+STUB_IDS = [i for i in NEW_IDS if i not in IMPLEMENTED]
 FILES = list(dict.fromkeys(r[1] for r in ROWS))
 
 
@@ -364,7 +368,7 @@ def _drive(fn: Any) -> None:
 
 
 # AC2: every function this task adds raises NotImplementedError when called.
-@pytest.mark.parametrize("ident", NEW_IDS)
+@pytest.mark.parametrize("ident", STUB_IDS)
 def test_ac2_new_function_raises_not_implemented(ident: str) -> None:
     fn = _function(ident)
     with pytest.raises(NotImplementedError):
@@ -372,7 +376,7 @@ def test_ac2_new_function_raises_not_implemented(ident: str) -> None:
 
 
 # AC2: the body of every added function is its docstring (functionality line first), then the raise.
-@pytest.mark.parametrize("ident", NEW_IDS)
+@pytest.mark.parametrize("ident", STUB_IDS)
 def test_ac2_new_function_body_is_docstring_then_raise(ident: str) -> None:
     _, file, name, _ = BY_ID[ident]
     node = _code_defs(file)[name]
@@ -395,6 +399,27 @@ def test_ac3_main_function_is_not_a_stub(ident: str) -> None:
         and "NotImplementedError" in ast.unparse(n.exc)
         for n in ast.walk(node)
     ), f"{ident}: {name} on main now raises NotImplementedError"
+
+
+# An implemented row keeps its docstring and is real code: not a stub, no NotImplementedError.
+@pytest.mark.parametrize("ident", sorted(IMPLEMENTED))
+def test_implemented_row_is_no_longer_a_stub(ident: str) -> None:
+    assert ident in NEW_IDS, f"{ident}: not a new row of the skeleton"
+    _, file, name, signature = BY_ID[ident]
+    node = _code_defs(file)[name]
+    assert _contract(node) == _contract(_wanted(signature)), (
+        f"{ident}: {name} differs from the frozen `{signature}`"
+    )
+    doc = ast.get_docstring(node)
+    assert doc, f"{ident}: {name} has no docstring"
+    assert len(doc.strip().splitlines()[0].split()) >= 3, f"{ident}: no functionality line"
+    assert not _is_stub(node), f"{ident}: {name} is still a stub"
+    assert not any(
+        isinstance(n, ast.Raise)
+        and n.exc is not None
+        and "NotImplementedError" in ast.unparse(n.exc)
+        for n in ast.walk(node)
+    ), f"{ident}: {name} still raises NotImplementedError"
 
 
 # AC3: the pure functions on main still behave as on main.

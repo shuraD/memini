@@ -809,6 +809,11 @@ ROWS: list[tuple[str, str, str, str]] = [
     (file, qual, origin, sig) for file, rows in ROWS_TEXT.items() for qual, origin, sig in rows
 ]
 NEW_ROWS = [row for row in ROWS if row[2] == NEW]
+# the new rows a later ticket has implemented (no longer stubs): baseline-01-08 (setting).
+# They stay in NEW_ROWS; only the stub-only checks skip them.
+IMPLEMENTED = frozenset({("src/memini/infra/runtime.py", "setting")})
+IMPLEMENTED_ROWS = [row for row in NEW_ROWS if (row[0], row[1]) in IMPLEMENTED]
+STUB_ROWS = [row for row in NEW_ROWS if (row[0], row[1]) not in IMPLEMENTED]
 MAIN_ROWS = [row for row in ROWS if row[2] == MAIN]
 
 NEW_CLASSES = {
@@ -876,6 +881,8 @@ def test_document_counts() -> None:
     assert len(ROWS) == 172
     assert len(ROWS_TEXT) == 27
     assert len(NEW_ROWS) == 136
+    assert len(IMPLEMENTED_ROWS) == len(IMPLEMENTED)
+    assert len(STUB_ROWS) + len(IMPLEMENTED_ROWS) == len(NEW_ROWS)
     assert len(MAIN_ROWS) == 36
 
 
@@ -959,7 +966,7 @@ def _is_not_implemented_raise(stmt: ast.stmt) -> bool:
     return isinstance(exc, ast.Name) and exc.id == "NotImplementedError"
 
 
-@pytest.mark.parametrize(("file", "qual", "origin", "sig"), NEW_ROWS, ids=_ids(NEW_ROWS))
+@pytest.mark.parametrize(("file", "qual", "origin", "sig"), STUB_ROWS, ids=_ids(STUB_ROWS))
 def test_new_body_is_docstring_then_raise(file: str, qual: str, origin: str, sig: str) -> None:
     node = _find(file, qual)
     assert len(node.body) == 2, f"{qual}: body must be exactly a docstring and the raise"
@@ -1002,13 +1009,31 @@ def _drive(result: Any) -> None:
         next(result)
 
 
-@pytest.mark.parametrize(("file", "qual", "origin", "sig"), NEW_ROWS, ids=_ids(NEW_ROWS))
+@pytest.mark.parametrize(("file", "qual", "origin", "sig"), STUB_ROWS, ids=_ids(STUB_ROWS))
 def test_new_row_raises_not_implemented(file: str, qual: str, origin: str, sig: str) -> None:
     func = _resolve(file, qual)
     is_method = "." in qual
     args, kwargs = _call_args(func, is_method)
     with pytest.raises(NotImplementedError):
         _drive(func(*args, **kwargs))
+
+
+@pytest.mark.parametrize(
+    ("file", "qual", "origin", "sig"), IMPLEMENTED_ROWS, ids=_ids(IMPLEMENTED_ROWS)
+)
+def test_implemented_row_is_no_longer_a_stub(file: str, qual: str, origin: str, sig: str) -> None:
+    node = _find(file, qual)
+    row = _row_node(sig)
+    assert type(node) is type(row), f"{qual}: async-ness differs from the row"
+    assert node.name == row.name
+    assert ast.dump(node.args) == ast.dump(row.args), f"{qual}: arguments differ from the row"
+    assert node.returns is not None and row.returns is not None
+    assert ast.dump(node.returns) == ast.dump(row.returns), f"{qual}: return annotation differs"
+    doc = ast.get_docstring(node)
+    assert doc and doc.strip().splitlines()[0].strip(), f"{qual}: no functionality line"
+    assert not any(
+        isinstance(stmt, ast.Raise) and _is_not_implemented_raise(stmt) for stmt in ast.walk(node)
+    ), f"{qual}: still raises NotImplementedError"
 
 
 # --- AC3: the rows on main are unchanged -------------------------------------------------
