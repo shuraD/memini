@@ -137,3 +137,19 @@ def test_a_gate_that_fails_the_same_way_before_the_coders_change_stops_without_a
         )
     assert stop.value.status == pipeline.FAILED
     assert pause.cause_ids(_pausing(cfg), stop.value.reason) == ["main:export"]
+
+
+def test_a_whole_pipeline_pause_stops_the_move_agents_too(
+    cfg: config.Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Owner 2026-11-27: "besides you nothinkg shoudl run" - a pause spends nothing anywhere."""
+    import argparse  # noqa: PLC0415
+
+    from tools.orchestrator import cli  # noqa: PLC0415
+
+    def no_agent(*_a: object, **_k: object) -> int:
+        raise AssertionError("a move was served while paused")
+
+    monkeypatch.setattr(moves, "serve", no_agent)
+    pause.pause(cfg, pause.ALL, "engine:down", "test")
+    assert cli._cmd_serve_moves(cfg, argparse.Namespace(role="planner")) == 0

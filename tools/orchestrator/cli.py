@@ -833,6 +833,10 @@ def _cmd_cards_done(cfg: config.Config, args: argparse.Namespace) -> int:
 
 
 def _cmd_serve_moves(cfg: config.Config, args: argparse.Namespace) -> int:
+    found = pause.paused(cfg, pause.ALL)  # a whole-pipeline pause stops the move agents too
+    if found:
+        print(f"{args.role}: paused ({found['cause']}): no move served")
+        return 0
     done = moves.serve(cfg, args.role, HANDLERS.get(args.role, {}), once=True)
     freed = moves.release_answered(cfg)
     print(
