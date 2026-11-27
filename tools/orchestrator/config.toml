@@ -53,6 +53,11 @@ sandbox_neo4j_user = "neo4j"
 # false = the old flow (tests sealed, hold-out hidden); the old-flow tests pin it explicitly.
 # Default on since the owner's approval of 2026-11-17.
 test_review = true
+# Which tests a ticket's QA acceptance gate (both profiles, slice and merge) runs. Owner 2026-11-27:
+# "as i told ru only the relevat that was created for it , the full shoudl run at teh end".
+# false: only the tests created for the ticket (its QA tests and hold-out); the existing tests it
+# pins or edits stay sealed and reviewed, and run with the full suite at the end (the batch gate).
+gate_runs_pinned_tests = false
 # The squads' card files (<cards_dir>/<squad>/CARD.md, and <cards_dir>/../capabilities/*.md for the
 # old code's evidence): the ready gate reads them (D1).
 cards_dir = "../memini-internal-mvp/squads"

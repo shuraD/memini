@@ -939,11 +939,21 @@ class _Run:
         cfg = self.cfg
         self._fresh(self.gate_wt, snap)
         run = self._gate_run(self.gate_wt, snap, files)
-        fails = gates.qa_test_failures(cfg, self.ex, run, files)
+        fails = gates.qa_test_failures(cfg, self.ex, run, self._gate_tests(files))
         fails += gates.run_gates(
             cfg, self.ex, run, "slice", base, host=self.host, reuse=self.gate_reuse
         )
         return fails + self._holdout(snap)
+
+    def _gate_tests(self, files: list[str]) -> list[str]:
+        """Return the tests the QA acceptance gate runs: all ``files``, or only the ticket's own.
+
+        ``gate_runs_pinned_tests = false`` (owner 2026-11-27): the existing tests the ticket pins
+        or the coder edits stay sealed and reviewed but run only in the full suite at the end.
+        """
+        if self.cfg.gate_runs_pinned_tests:
+            return files
+        return [f for f in files if f not in self.pinned]
 
     def _reference_text(self) -> str:
         """Return the coder prompt's reference section ("none" without a reference repo)."""
@@ -1261,7 +1271,7 @@ class _Run:
                 if cheats:  # pragma: no cover - the squash holds the checked tree + ledger rows
                     raise _Stop(REJECTED, "squash commit: " + "; ".join(cheats))
                 run = self._gate_run(self.merge_wt, squash, files)
-                fails = gates.qa_test_failures(cfg, self.ex, run, files)
+                fails = gates.qa_test_failures(cfg, self.ex, run, self._gate_tests(files))
                 fails += gates.run_gates(
                     cfg, self.ex, run, "merge", main_sha, host=self.host, reuse=self.gate_reuse
                 )
