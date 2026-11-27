@@ -106,7 +106,12 @@ def run(cfg: Config, stage_spec: StageSpec, task_id: str, job: type[_Job] | None
 
 
 def _dead_end(cfg: Config, stage_spec: StageSpec, task_id: str, status: str, reason: str) -> None:
-    """Send a task whose stage ends rejected or failed to the planner (no person relays it)."""
+    """Send a task whose stage ends rejected or failed to the planner (no person relays it).
+
+    A task stopped on a broken tool (an engine that did not run) waits for DevOps instead.
+    """
+    if moves.has_open(cfg, task_id, "tool"):
+        return
     moves.post_once(
         cfg,
         task_id,
@@ -271,6 +276,20 @@ class _Job:
                 f"{self.calls:02d}\t{self.stage.name}\t{name}\t{'' if cost is None else cost}"
                 f"\t{models}\n"
             )
+        if res.code != 0 and not cost:
+            # the engine never worked (a usage limit): no answer to check, so the task is not
+            # rejected for "no test file written"; it waits on the tool (B-orchestrator-039)
+            last = (res.output.strip().splitlines() or [""])[-1][:300]
+            reason = f"the {self.stage.name} engine {name} did not run (exit {res.code}): {last}"
+            moves.post(
+                cfg,
+                self.item.task_id,
+                sender=self.stage.name,
+                to="devops",
+                kind="tool",
+                text=reason,
+            )
+            raise _Stop(FAILED, reason)
 
     # ------------------------------------------------------------------ checks
     def _added(self) -> tuple[list[str], list[str]]:
