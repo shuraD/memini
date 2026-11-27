@@ -16,7 +16,8 @@ import ast
 import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from fnmatch import fnmatch
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
@@ -172,6 +173,20 @@ def module_unit(cfg: Config, path: str) -> str | None:
             first = path[len(root) :].split("/", 1)[0]
             name = first.removesuffix(".py")
             return root + name if name else None
+    return _entry_unit(cfg, path)
+
+
+def _entry_unit(cfg: Config, path: str) -> str | None:
+    """Return an entry module's own module (its path without ``.py``), else None.
+
+    An entry module (``[layout] entry_modules``, globs from the package top) sits in the folder
+    that holds the module roots, outside every layer (B-orchestrator-040): the approved layout
+    places the interfaces (e.g. ``cli.py``) there, so each one is a module of its own.
+    """
+    file = PurePosixPath(path)
+    tops = {PurePosixPath(root.rstrip("/")).parent for root in cfg.module_roots}
+    if file.parent in tops and any(fnmatch(file.name, g) for g in cfg.layout.entry_modules):
+        return str(file.with_suffix(""))
     return None
 
 
