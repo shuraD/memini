@@ -809,9 +809,19 @@ ROWS: list[tuple[str, str, str, str]] = [
     (file, qual, origin, sig) for file, rows in ROWS_TEXT.items() for qual, origin, sig in rows
 ]
 NEW_ROWS = [row for row in ROWS if row[2] == NEW]
-# the new rows a later ticket has implemented (no longer stubs): baseline-01-08 (setting).
+# the new rows a later ticket has implemented (no longer stubs): baseline-01-08 (setting),
+# baseline-01-06 (write_links), baseline-01-02 (maybe_consolidate),
+# baseline-03-14 (parse_python), baseline-17-05 (classify_by_keywords).
 # They stay in NEW_ROWS; only the stub-only checks skip them.
-IMPLEMENTED = frozenset({("src/memini/infra/runtime.py", "setting")})
+IMPLEMENTED = frozenset(
+    {
+        ("src/memini/infra/runtime.py", "setting"),
+        ("src/memini/infra/graph/corpus.py", "write_links"),
+        ("src/memini/core/archrag/memory.py", "maybe_consolidate"),
+        ("src/memini/core/ingest/structure.py", "parse_python"),
+        ("src/memini/core/query/engine.py", "classify_by_keywords"),
+    }
+)
 IMPLEMENTED_ROWS = [row for row in NEW_ROWS if (row[0], row[1]) in IMPLEMENTED]
 STUB_ROWS = [row for row in NEW_ROWS if (row[0], row[1]) not in IMPLEMENTED]
 MAIN_ROWS = [row for row in ROWS if row[2] == MAIN]

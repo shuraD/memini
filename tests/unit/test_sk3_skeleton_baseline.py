@@ -225,9 +225,11 @@ def _rows() -> list[tuple[str, str, str, str]]:
 ROWS = _rows()
 BY_ID = {r[0]: r for r in ROWS}
 NEW_IDS = [r[0] for r in ROWS if r[0] not in ON_MAIN]
-# the new rows a later ticket has implemented (no longer stubs): baseline-01-08 (S01 setting).
+# the new rows a later ticket has implemented (no longer stubs): baseline-01-08 (S01 setting),
+# baseline-01-06 (CP4 write_links), baseline-01-02 (H6 maybe_consolidate),
+# baseline-03-14 (SP2 parse_python), baseline-17-05 (QE3 classify_by_keywords).
 # They stay in NEW_IDS; only the stub-only checks skip them.
-IMPLEMENTED = frozenset({"S01"})
+IMPLEMENTED = frozenset({"S01", "CP4", "H6", "SP2", "QE3"})
 STUB_IDS = [i for i in NEW_IDS if i not in IMPLEMENTED]
 FILES = list(dict.fromkeys(r[1] for r in ROWS))
 
