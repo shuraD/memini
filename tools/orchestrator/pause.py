@@ -38,6 +38,7 @@ from tools.orchestrator import gitops, moves, state
 from tools.orchestrator.config import CODE_STAGE, Config
 
 WAITING = "waiting_fix"
+TICKET = "ticket"  # cause kind: wait until the named ticket merges
 NEEDS_REVIEW = "needs_review"
 ALL = "all"
 
@@ -277,7 +278,8 @@ def lift(cfg: Config, release: Release) -> list[str]:
         fixed = fixed_causes(cfg, since, head) if since != head else set()
         gone = _clear(data, expired | fixed) if expired | fixed else []
         active = {c for e in data["paused"].values() for c in e["causes"]}
-        cleared = set(data["cleared"]) - active
+        waits = {c for e in data["waiting"].values() for c in e["causes"]}
+        cleared = (set(data["cleared"]) | {c for c in waits if _merged(cfg, c)}) - active
         todo = []
         for t, e in list(data["waiting"].items()):
             if not e["causes"] or not set(e["causes"]) <= cleared:
@@ -302,6 +304,23 @@ def lift(cfg: Config, release: Release) -> list[str]:
         if release(t, why, e.get("stage", CODE_STAGE)):
             out.append(t)
     return out
+
+
+def _merged(cfg: Config, cid: str) -> bool:
+    """Return True for a ``ticket:<id>`` cause whose ticket is merged (its fix landed)."""
+    kind, _, ref = cid.partition(":")
+    return kind == TICKET and bool(ref) and state.State(cfg).is_merged(ref)
+
+
+def wait(cfg: Config, task_id: str, cause: str, stage: str = CODE_STAGE) -> None:
+    """Make ``task_id`` wait for ``cause`` (``ticket:<id>``: until that ticket merges)."""
+    with _lock(cfg):
+        data = _read(cfg)
+        data["waiting"][task_id] = {"causes": [cause], "stage": stage, "at": _iso(_now())}
+        _write(cfg, data)
+    if stage == CODE_STAGE:
+        state.State(cfg).update(task_id, WAITING, reason=f"waiting for {cause}")
+    state.ops_log(cfg, task_id, "waiting", f"waits for {cause}")
 
 
 def _costs(run_dir: Path) -> tuple[float, int]:

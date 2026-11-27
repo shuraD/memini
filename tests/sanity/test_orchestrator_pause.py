@@ -153,3 +153,18 @@ def test_a_whole_pipeline_pause_stops_the_move_agents_too(
     monkeypatch.setattr(moves, "serve", no_agent)
     pause.pause(cfg, pause.ALL, "engine:down", "test")
     assert cli._cmd_serve_moves(cfg, argparse.Namespace(role="planner")) == 0
+
+
+def test_a_ticket_waiting_for_another_restarts_once_that_one_merges(cfg: config.Config) -> None:
+    """Owner 2026-11-27 "approve B": 03-10 waits for 03-25x1, 17-03 for 17-02."""
+    from tools.orchestrator import state  # noqa: PLC0415
+
+    st = state.State(cfg)
+    st.claim("T-1", "w", ["src/x.py"])
+    st.claim("T-2", "w2", ["src/y.py"])
+    pause.wait(cfg, "T-1", "ticket:T-2")
+    assert st.task("T-1")["status"] == pause.WAITING
+    released = _Released()
+    assert pause.lift(cfg, released) == []
+    st.update("T-2", "merged", reason="done")
+    assert pause.lift(cfg, released) == ["T-1"]

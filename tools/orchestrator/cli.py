@@ -1203,6 +1203,15 @@ def _cmd_resume(cfg: config.Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_wait(cfg: config.Config, args: argparse.Namespace) -> int:
+    if state.State(cfg).task(args.task_id) is None:
+        print(f"{args.task_id}: unknown task")
+        return 1
+    pause.wait(cfg, args.task_id, args.cause)
+    print(f"{args.task_id}: waits for {args.cause}")
+    return 0
+
+
 def _lift(cfg: config.Config) -> list[str]:
     """Lift the pauses a fix on main or the reset time clears; release the tickets it frees."""
     return pause.lift(cfg, lambda t, r, stage: _release_any(cfg, t, r, stage) == "released")
@@ -1303,6 +1312,9 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     pz_where.add_argument("--queue", help="a code queue name or a stage name")
     pz.add_argument("--cause", required=True, help="the cause id a fix commit will declare")
     pz.add_argument("--by", default="devops")
+    wt = add("wait", "a ticket waits for a cause (ticket:<id> = until it merges), then restarts")
+    wt.add_argument("task_id")
+    wt.add_argument("--cause", required=True)
     rs = add("resume", "lift a pause (a fix commit on main lifts it by itself)")
     rs_where = rs.add_mutually_exclusive_group(required=True)
     rs_where.add_argument("--all", action="store_true", help="the whole pipeline")
@@ -1477,6 +1489,7 @@ _COMMANDS = {
     "release": _cmd_release,
     "pause": _cmd_pause,
     "resume": _cmd_resume,
+    "wait": _cmd_wait,
     "stage-run": _cmd_stage_run,
     "enqueue": _cmd_enqueue,
     "metrics": _cmd_metrics,
