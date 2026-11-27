@@ -58,6 +58,8 @@ class EngineSpec:
     stdin: bool
     roles: Mapping[str, tuple[str, ...]]
     env: tuple[str, ...] = ()
+    # step -> model (owner 2026-11-27, model per step): fills {model}; a step not listed: no flag
+    models: Mapping[str, str] = dataclasses.field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -361,6 +363,15 @@ class Config:
     sandbox_neo4j_uri: str = ""
     sandbox_neo4j_user: str = ""
     test_review: bool = False
+    # where the per-environment keys an agent must read instead of a literal are listed:
+    # (toml file, dotted key) naming the env example files (rules_env.txt shows their keys)
+    env_key_source: tuple[str, str] = ("", "")
+    # files under the git common dir that git itself rewrites from the refs (gc, repack): the
+    # watch never treats them as tampering, because the refs they list are watched directly
+    git_generated: tuple[str, ...] = ()
+    # the mechanical fixes of the gates' checks (a formatter; {python}, {files}): run on the
+    # files each coder and QA test-writer run changed, before the gates
+    autofix: tuple[tuple[str, ...], ...] = ()
     owner_role: str = ""  # the sender name of the owner's own proposals (a doc fix of the owner)
     doc_fix_history: Path = Path()  # before/after copies of every owner doc fix
     # header names (a header cell starts with the name, any case) of the capability tables'
@@ -573,8 +584,17 @@ def _engines(raw: Mapping[str, Mapping[str, Any]]) -> dict[str, EngineSpec]:
         if not {"qa", "coder", "audit"} <= set(roles):
             msg = f"engine {name}: needs qa, coder and audit commands"
             raise ConfigError(msg)
+        models = e.get("models", {})
+        if not isinstance(models, dict) or not all(isinstance(v, str) for v in models.values()):
+            msg = f"engine {name}: models must map step names to model names"
+            raise ConfigError(msg)
         out[name] = EngineSpec(
-            name, str(e.get("author", name)), bool(e.get("stdin")), roles, _strs(e, "env")
+            name,
+            str(e.get("author", name)),
+            bool(e.get("stdin")),
+            roles,
+            _strs(e, "env"),
+            {str(k): v for k, v in models.items()},
         )
     return out
 
@@ -1046,4 +1066,10 @@ def load_config(
         qa_gate_checks={
             str(k): tuple(str(a) for a in v) for k, v in raw.get("qa_gate_checks", {}).items()
         },
+        env_key_source=(
+            str((raw.get("env_key_source") or {}).get("file", "")),
+            str((raw.get("env_key_source") or {}).get("key", "")),
+        ),
+        git_generated=_strs(raw, "git_generated"),
+        autofix=tuple(tuple(str(a) for a in cmd) for cmd in raw.get("autofix", [])),
     )

@@ -1,0 +1,6 @@
+Per-environment values (every agent, code and tests; owner 2026-11-27: externalize the host and every other parameter that differs per environment):
+- never write a value that differs per environment as a literal: host or IP address, port, URI or URL, file or directory path, credential or token, model or provider name, timeout, limit, or anything else a deployment sets. Read it from the environment or the project's configuration, through the code that already reads it
+- the environment keys that exist (the project's env examples): $env_keys
+- a test reads the same key the code reads, from the environment the run gets, or sets that key with monkeypatch to a value derived from it; a test that creates what it needs (a server it starts, a temporary directory) reads the address or path back from what it created, never from a literal
+- when no listed key fits a value, do not invent a key and do not write the literal: say so in a line starting FOLLOW-UP: with the key the value needs
+- checked: the text check refuses an IP address, a host name or a home path in a test before it is sealed; the no-hard-coding gate refuses a configured value written as a literal in code

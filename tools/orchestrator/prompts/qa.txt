@@ -6,6 +6,7 @@ Your job: write the acceptance tests for the specification below, BEFORE any imp
 Rules:
 - Write NEW test files only, named test_*.py (where: see the rules below).
 - Do not change any existing file. Do not write any implementation code.
+- Never change or create anything in (refused by the path gate and the watch, the task is rejected): $forbidden_paths
 - The tests must fail now (the code does not exist yet) and pass once the specification is implemented correctly.
 - Test observable behaviour from the specification, not an implementation you imagine. Each test states its expectation with an assert.
 - Keep the tests deterministic: no clock, no randomness without a fixed seed, no skips. No network, with one exception: the test database of the sandbox, reached only through the address and login the sandbox puts in the environment. Nothing else is reachable.

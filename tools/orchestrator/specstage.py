@@ -246,7 +246,13 @@ class _Job:
             **self.prompt_values(),
         )
         argv = engine.command(
-            cfg, name, "qa", workdir=self.wt, settings=settings_path, prompt=prompt
+            cfg,
+            name,
+            "qa",
+            workdir=self.wt,
+            settings=settings_path,
+            prompt=prompt,
+            step=self.stage.name,
         )
         res = self.host.run(
             argv,
@@ -256,12 +262,14 @@ class _Job:
             pass_env=cfg.engines[name].env,
         )
         text, cost = engine.agent_output(res.stdout)
+        models = engine.agent_models(res.stdout)
         res = dataclasses.replace(res, stdout=text)
         log = self.run_dir / f"{self.calls:02d}-{self.stage.name}.log"
         log.write_text(f"exit {res.code}\ncost_usd {cost}\n{res.output}", encoding="utf-8")
         with (self.run_dir / "costs.tsv").open("a", encoding="utf-8") as fh:
             fh.write(
-                f"{self.calls:02d}\t{self.stage.name}\t{name}\t{'' if cost is None else cost}\n"
+                f"{self.calls:02d}\t{self.stage.name}\t{name}\t{'' if cost is None else cost}"
+                f"\t{models}\n"
             )
 
     # ------------------------------------------------------------------ checks
@@ -391,10 +399,12 @@ class _Job:
             found += [f"{rel}: {p}: reword the test without it" for p in self._deny_hits(text)]
         if found:
             return found
+        python = gates.python_for(cfg, self.wt)
+        for fix in gates.fix_argvs(cfg, python, tests):  # the configured autofix, before lint
+            self.host.run(fix, cwd=self.wt, timeout=cfg.gate_timeout_s)
         lint = self._lint(tests)
         if lint:
             return [f"the tests fail lint:\n{lint}"]
-        python = gates.python_for(cfg, self.wt)
         argv = [python, "-P", "-m", "pytest", "-q", *cfg.pytest_args, *tests]
         res = self.ex.run(
             argv, cwd=self.wt, env={"PYTHONPATH": "src:."}, timeout=cfg.gate_timeout_s

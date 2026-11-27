@@ -49,6 +49,8 @@ from tools.orchestrator.config import Config
 from tools.orchestrator.executor import Executor, Result, allowed_env, executor_for
 
 MERGED, REJECTED, DISPUTED, FAILED = "merged", "rejected", "disputed", "failed"
+RERUN = "released"  # the run stopped so that the task runs again from the latest main
+_STALE = "the slice does not rebase cleanly on the latest main"
 LEDGER_FILES = ("ledgers/changes.sql", "ledgers/features.sql")
 _DIFF_LIMIT = 200_000
 _REVIEW_REJECTS = 2  # the first reject goes back to the coder, the second to the owner
@@ -226,6 +228,10 @@ def _run_locked(cfg: Config, task: Task, sp: spec.Spec, known_ids: Collection[st
         worktree=str(outcome.worktree or ""),
         commit=outcome.commit or "",
     )
+    if outcome.status == RERUN:  # a fresh run on the latest main, like a release
+        tag = datetime.now(UTC).strftime("rerun%H%M%S")
+        moved = gitops.set_aside(cfg.repo, cfg.worktrees_dir, cfg.branch_prefix, task.task_id, tag)
+        state.ops_log(cfg, task.task_id, "rerun_on_main", outcome.reason, moved=moved)
     _dead_end(cfg, task.task_id, outcome.status, outcome.reason)
     if role := config.role_for_module(cfg, sp.module):
         agent_inbox.notify(cfg, role, f"{task.task_id}: {outcome.status}: {outcome.reason[:300]}")
@@ -457,6 +463,7 @@ class _Run:
             settings=settings_path,
             prompt=prompt,
             reference_tools=tools,
+            step=role,
         )
         stdin = prompt if cfg.engines[name].stdin else None
         res = self.host.run(
@@ -468,11 +475,21 @@ class _Run:
         )
         # the CLI answers in JSON: later steps read only the answer text; the cost is recorded
         text, cost = engine.agent_output(res.stdout)
+        models = engine.agent_models(res.stdout)
         res = dataclasses.replace(res, stdout=text)
         log = self.run_dir / f"{self.calls:02d}-{role}.log"
         log.write_text(f"exit {res.code}\ncost_usd {cost}\n{res.output}", encoding="utf-8")
         with (self.run_dir / "costs.tsv").open("a", encoding="utf-8") as fh:
-            fh.write(f"{self.calls:02d}\t{role}\t{name}\t{'' if cost is None else cost}\n")
+            fh.write(
+                f"{self.calls:02d}\t{role}\t{name}\t{'' if cost is None else cost}\t{models}\n"
+            )
+        if res.code != 0 and not cost:
+            # the engine never worked (a usage limit, a crash): its text is no answer, so it is
+            # neither a verdict nor a coder attempt (B-orchestrator-037: baseline-03-09's review)
+            last = (res.output.strip().splitlines() or [""])[-1][:300]
+            reason = f"the {role} engine {name} did not run (exit {res.code}): {last}"
+            _tool_broke(cfg, self.task_id, reason)
+            raise _Stop(FAILED, reason)
         return res
 
     def _leftovers(self, writable: Sequence[str], protected: Sequence[str]) -> list[str]:
@@ -497,6 +514,17 @@ class _Run:
             refs.append(spec.resolve_reference(self.cfg, self.sp.reference)[0])
         return tuple(dict.fromkeys(refs))
 
+    def _forbidden(self, protected: Sequence[str], sealed: Sequence[str] = ()) -> str:
+        """Return what an agent must not touch, from the lists the path gate and watch enforce.
+
+        Owner 2026-11-27: "when u send a task/ticket to coder u shoudl tell what he can not
+        touch what files": the protected patterns, the sealed tests it may not edit and the git
+        directory (its hooks, info, config and refs), named as in the checkout: no absolute
+        path of the orchestrator's own state reaches a prompt.
+        """
+        git_dir = gitops.common_dir(self.repo).name + "/"
+        return ", ".join(dict.fromkeys([*protected, *sealed, git_dir]))
+
     def _watch_sets(self) -> tuple[list[Path], list[Path]]:
         """Return (files restored after tampering, files only reported).
 
@@ -509,7 +537,15 @@ class _Run:
         common = gitops.common_dir(self.repo)
         roots = [common / "hooks", common / "info", gates.holdout_dir(cfg, self.task_id)]
         own = [common / "config", self.gate_script]
-        own += [f for r in roots if r.is_dir() for f in sorted(r.rglob("*")) if f.is_file()]
+        # git's own housekeeping rewrites `git_generated` files from the refs (B-orchestrator-036)
+        generated = {common / g for g in cfg.git_generated}
+        own += [
+            f
+            for r in roots
+            if r.is_dir()
+            for f in sorted(r.rglob("*"))
+            if f.is_file() and f not in generated
+        ]
         if cfg.parallel:
             # other runs update the state, inbox and queue, add branches and move main; only
             # this run's own files and refs are watched (coder code runs in docker, no .git)
@@ -595,16 +631,27 @@ class _Run:
                 cards=self._ticket_cards()[1],
                 rules=engine.rules_text(cfg, self.sp.top_caller),
                 failures=failures,
+                forbidden_paths=self._forbidden(protected),
             )
             self._agent("qa", prompt, self.wt, cfg.qa_allow, protected)
             left = self._leftovers(cfg.qa_allow, protected)
             if left:
                 raise _Stop(REJECTED, "QA: " + "; ".join(left))
+            self._autoformat(cfg.qa_allow)  # QA's new files, before they are sealed
             qa_sha = gitops.snapshot(
                 self.wt, f"{self.task_id}: QA acceptance tests (sealed)", self.ident
             )
             files = self._qa_files(base, qa_sha)
-            self._qa_text_check(qa_sha, files)
+            own = self._qa_text_check(qa_sha, files)
+            if own and attempt == 2:  # noqa: PLR2004 — one retry
+                raise _Stop(REJECTED, "QA tests refused before sealing: " + "; ".join(own[:5]))
+            if own:
+                failures = (
+                    "Your test files hold literal values the text check refuses; read each one "
+                    "from the environment or config keys the rules name, fix only that:\n"
+                    + "\n".join(own[:20])
+                )
+                continue
             if not gates.defines_tests(self.wt, files):  # before lint: the plainer reason
                 raise _Stop(REJECTED, "the QA files define no test function")
             lint = self._qa_lint(files)
@@ -650,8 +697,12 @@ class _Run:
         )
         return sha, [*files, *revealed]
 
-    def _qa_text_check(self, qa_sha: str, files: Sequence[str]) -> None:
-        """Run the ticket text checks on the visible and hidden tests before sealing (D11)."""
+    def _qa_text_check(self, qa_sha: str, files: Sequence[str]) -> list[str]:
+        """Run the ticket text checks on the visible and hidden tests before sealing (D11).
+
+        A finding in a hidden test stops the slice (QA here cannot change it); the findings in
+        QA's own files are returned, so QA gets one retry to take the values from config.
+        """
         deny = engine.test_deny(self.cfg)
         hidden = sorted(gates.holdout_dir(self.cfg, self.task_id).glob("test_*.py"))
         texts = {f: gitops.out(self.repo, "show", f"{qa_sha}:{f}") for f in files}
@@ -659,8 +710,9 @@ class _Run:
         found = [
             f"{name}: {p}" for name, text in texts.items() for p in gates.text_problems(text, deny)
         ]
-        if found:
+        if any(f.startswith("hold-out/") for f in found):
             raise _Stop(REJECTED, "QA tests refused before sealing: " + "; ".join(found[:5]))
+        return found
 
     def _qa_files(self, base: str, qa_sha: str) -> list[str]:
         """Return the test files QA added; reject anything else it changed."""
@@ -696,20 +748,22 @@ class _Run:
         return "\n".join(out)[-1500:]
 
     # -------------------------------------------------------------- coder
-    def _autoformat(self) -> None:
-        """Format the coder's own changed Python files before the gates (owner 2026-11-16).
+    def _autoformat(self, writable: Sequence[str]) -> None:
+        """Format an agent's changed Python files before the gates (owner 2026-11-16, -27).
 
         Formatting is mechanical, so it never fails a slice (LT-02 was rejected twice for it).
-        Only files inside the coder's paths are touched; QA's sealed tests never are.
+        Only the files the agent changed inside ``writable`` are touched, with the configured
+        ``autofix`` commands (config.toml); unchanged sealed tests never are. B-orchestrator-033:
+        the stripped ``git status`` output cut the first path, so a lone changed file was never
+        formatted; the NUL-separated form keeps every path whole.
         """
-        lines = gitops.out(self.wt, "status", "--porcelain", "--untracked-files=all").splitlines()
-        changed = [ln[3:].split(" -> ")[-1] for ln in lines]
+        python = gates.python_for(self.cfg, self.wt)
         files = [
-            f for f in changed if f.endswith(".py") and any(gates.matches(p, f) for p in self.paths)
+            f
+            for f in gitops.changed_paths(self.wt)
+            if f.endswith(".py") and any(gates.matches(p, f) for p in writable)
         ]
-        if files:
-            python = gates.python_for(self.cfg, self.wt)
-            argv = [python, "-m", "ruff", "format", "--quiet", *files]
+        for argv in gates.fix_argvs(self.cfg, python, files):
             self.host.run(argv, cwd=self.wt, env=self.gate_env, timeout=self.cfg.gate_timeout_s)
 
     def _coder(self, base: str, qa_sha: str, files: list[str], sealed: dict[str, str]) -> str:
@@ -738,6 +792,10 @@ class _Run:
                 reference=reference,
                 failures="\n".join(f"- {f}" for f in failures) or "none (first attempt)",
                 rules=engine.rules_text(cfg, self.sp.top_caller),
+                forbidden_paths=self._forbidden(
+                    engine.carve(protected, writable, self.wt) if edits else protected,
+                    [f for f in sealed if f not in writable],
+                ),
             )
             tool_protected = engine.carve(protected, writable, self.wt) if edits else protected
             res = self._agent("coder", prompt, self.wt, writable, tool_protected)  # watched
@@ -747,7 +805,7 @@ class _Run:
             left = self._leftovers(writable, self._path_protected())
             if left:
                 raise _Stop(REJECTED, "; ".join(left))
-            self._autoformat()
+            self._autoformat(writable)
             snap = gitops.snapshot(self.wt, f"{self.task_id}: coder attempt {attempt}", self.ident)
             self._take_old_tests(qa_sha, snap, sealed, files)
             cheats = self._cheats(qa_sha, snap, sealed, extra=files if edits else ())
@@ -1013,6 +1071,8 @@ class _Run:
         if answer is None:
             raise _Stop(FAILED, f"QA did not answer the test review ({move}) in time")
         verdict = json.loads(answer["result"])
+        if verdict.get("error"):
+            raise _Stop(FAILED, f"the QA review did not run ({move}): {verdict['reason']}")
         return None if verdict["approved"] else str(verdict["reason"])
 
     def _review_step(self, attempt: int, qa_sha: str, snap: str, changed: list[str]) -> str | None:
@@ -1279,9 +1339,27 @@ class _Run:
             )
             if res.returncode != 0:
                 gitops.git(self.merge_wt, "rebase", "--abort", check=False)
-                raise _Stop(FAILED, "the slice does not rebase cleanly on the latest main")
+                raise self._stale()
         self._setup(self.merge_wt)
         return gitops.rev(self.merge_wt, "HEAD")
+
+    def _stale(self) -> _Stop:
+        """Return the stop for a slice that no longer fits main (B-orchestrator-035).
+
+        Main moved under the slice (another slice merged into the same lines): the task runs
+        again from the latest main, at most ``max_coder_attempts`` times; then it fails.
+        """
+        history = (state.State(self.cfg).task(self.task_id) or {}).get("history", [])
+        done = sum(
+            1 for h in history if h.get("status") == RERUN and _STALE in str(h.get("reason", ""))
+        )
+        if done >= self.cfg.max_coder_attempts:
+            return _Stop(FAILED, f"{_STALE} (after {done} runs on a newer main)")
+        return _Stop(
+            RERUN,
+            f"{_STALE}: runs again on the latest main ({done + 1} of "
+            f"{self.cfg.max_coder_attempts})",
+        )
 
     def _squash(self, main_sha: str, tip: str, qa_sha: str, files: list[str]) -> str:
         cfg = self.cfg
@@ -1321,7 +1399,10 @@ class _Run:
             base_env=self._base_env(),  # the hooks run repository code
         )
         self.watch("the squash commit hooks", before)
-        if res.returncode != 0:
+        if res.returncode != 0:  # the hooks' own words go to the run log (B-orchestrator-034)
+            gates.log_line(self.run_dir / "gates.log", "squash commit refused by the hooks")
+            with (self.run_dir / "gates.log").open("a", encoding="utf-8") as fh:
+                fh.write(gitops.tail(res, 4000) + "\n")
             raise _Stop(FAILED, "the squash commit was refused by the hooks (see the run log)")
         return gitops.rev(self.merge_wt, "HEAD")
 
@@ -1462,5 +1543,8 @@ def review_move(cfg: Config, move: moves.Move) -> str:
     run.engines = engine.pick_engines(cfg, None)
     run.run_dir = cfg.state_dir / "runs" / move["task"] / f"qa-review-{move['id']}"
     run.run_dir.mkdir(parents=True, exist_ok=True)
-    reason = run._review_step(p["attempt"], p["qa_sha"], p["snap"], p["changed"])
+    try:
+        reason = run._review_step(p["attempt"], p["qa_sha"], p["snap"], p["changed"])
+    except _Stop as stop:  # the review never ran: no verdict, the slice stops on the tool
+        return json.dumps({"approved": False, "reason": stop.reason, "error": True})
     return json.dumps({"approved": reason is None, "reason": reason or ""})

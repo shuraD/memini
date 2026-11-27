@@ -206,6 +206,21 @@ def gate_argv(cfg: Config, gate: Gate, worktree: Path, base: str) -> list[str]:
     return out
 
 
+def fix_argvs(cfg: Config, python: str, files: Sequence[str]) -> list[list[str]]:
+    """Return the configured ``autofix`` commands for ``files`` (``{python}``, ``{files}``).
+
+    A fix (the formatter) makes the mechanical change a gate would refuse; it runs on an agent's
+    own changed files before the gates, so formatting alone never fails a slice.
+    """
+    out: list[list[str]] = []
+    for cmd in cfg.autofix if files else ():
+        argv: list[str] = []
+        for arg in cmd:
+            argv += list(files) if arg == "{files}" else [arg.replace("{python}", python)]
+        out.append(argv)
+    return out
+
+
 PYTEST_GATE = Path(__file__).resolve().parents[1] / "ci" / "pytest_gate.py"
 _FAILED_ID = re.compile(r"^✗ test step: (?:failed|error): (.+?)[ \t]*$", re.MULTILINE)
 _SAFE_ID = re.compile(r"[\w.\[\]/:-]{1,200}")
@@ -252,6 +267,8 @@ _FINDINGS = (
     ),
     # mypy: "src/x.py:12: error: Incompatible types  [assignment]"
     re.compile(rf"^{_PATH}:(?P<line>\d+): error: [^\n]*\[(?P<rule>[\w-]{{1,40}})\]\s*$", re.M),
+    # tools/ci/no_hardcoding: "src/x.py:127: literal '<value>' is defined in <file> <key>"
+    re.compile(rf"^{_PATH}:(?P<line>\d+): (?P<rule>literal) ", re.M),
 )
 
 

@@ -81,6 +81,27 @@ def name_status(repo: Path, base: str, head: str) -> list[tuple[str, str]]:
     return list(zip(fields[::2], fields[1::2], strict=True))
 
 
+def changed_paths(worktree: Path) -> list[str]:
+    """Return every path changed in ``worktree`` against HEAD, untracked files included.
+
+    The NUL-separated status keeps each path whole (a stripped text listing loses the first
+    path's leading status column); a rename's original path is skipped.
+    """
+    fields = git(worktree, "status", "--porcelain", "-z", "--untracked-files=all").stdout
+    items = fields.split("\0")
+    out_paths: list[str] = []
+    i = 0
+    while i < len(items):
+        entry = items[i]
+        i += 1
+        if len(entry) < 4:  # noqa: PLR2004 — "XY " and at least one path character
+            continue
+        out_paths.append(entry[3:])
+        if entry[0] in "RC":
+            i += 1  # the original path of a rename or copy follows
+    return out_paths
+
+
 def tail(res: subprocess.CompletedProcess[str], limit: int = 800) -> str:
     """Return the end of a finished git command's output."""
     return (res.stderr + res.stdout).strip()[-limit:]

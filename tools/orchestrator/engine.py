@@ -13,6 +13,7 @@ import re
 import shlex
 import shutil
 import sys
+import tomllib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from string import Template
@@ -64,13 +65,17 @@ def command(
     settings: Path | None,
     prompt: str,
     reference_tools: str = "",
+    step: str = "",
 ) -> list[str]:
     """Return the argv of ``engine`` for ``role`` with its placeholders filled in.
 
     A whole-argument placeholder is replaced by its value (a prompt is never spliced into
     another argument); ``{reference_tools}`` inside an argument becomes ``,<tools>`` when
-    the coder has a reference, else nothing.
+    the coder has a reference, else nothing. ``{model}`` becomes ``--model <name>`` from the
+    engine's ``models`` for ``step`` (default: ``role``), or nothing when none is configured.
     """
+    spec = cfg.engines[engine]
+    model = spec.models.get(step or role, "")
     values = {
         "{prompt}": prompt,
         "{settings}": str(settings or ""),
@@ -78,8 +83,10 @@ def command(
         "{max_budget_usd}": cfg.max_budget_usd,
     }
     out = []
-    for arg in cfg.engines[engine].roles[role]:
-        if arg in values:  # a whole-argument placeholder: no substring substitution
+    for arg in spec.roles[role]:
+        if arg == "{model}":
+            out += ["--model", model] if model else []
+        elif arg in values:  # a whole-argument placeholder: no substring substitution
             out.append(values[arg])
         else:
             extra = f",{reference_tools}" if reference_tools else ""
@@ -205,6 +212,30 @@ def test_deny(cfg: Config) -> list[str]:
     return [p for p in cfg.deny_patterns if p != r"\bpytest\b"]
 
 
+_ENV_KEY = re.compile(r"^[ \t]*#?[ \t]*(?:export[ \t]+)?([A-Z][A-Z0-9_]*)[ \t]*=", re.MULTILINE)
+
+
+def env_keys(cfg: Config) -> list[str]:
+    """Return the key names of the project's env example files (never their values).
+
+    ``env_key_source`` names a toml file and the dotted key that lists the example files, so
+    the agents read the same list the no-hard-coding gate reads; a missing file adds nothing.
+    """
+    name, dotted = cfg.env_key_source
+    source = cfg.repo / name
+    if not name or not source.is_file():
+        return []
+    value: Any = tomllib.loads(source.read_text(encoding="utf-8"))
+    for part in dotted.split("."):
+        value = value.get(part, {}) if isinstance(value, dict) else {}
+    keys: dict[str, None] = {}
+    for rel in value if isinstance(value, list) else []:
+        example = cfg.repo / str(rel)
+        if example.is_file():
+            keys |= dict.fromkeys(_ENV_KEY.findall(example.read_text(encoding="utf-8")))
+    return list(keys)
+
+
 def rules_text(cfg: Config, top_caller: str = "") -> str:
     """Return the whole rule set as text, by who it binds: one source for every agent prompt.
 
@@ -222,6 +253,7 @@ def rules_text(cfg: Config, top_caller: str = "") -> str:
     return "\n".join(
         [
             render(cfg, "rules_real", phrases=join(cfg.nonproduction_patterns, "  ")).rstrip(),
+            render(cfg, "rules_env", env_keys=join(env_keys(cfg))).rstrip(),
             "Code (the coder; checked by the deny scan, the AST gate and the graph-name gate):",
             f"- allowed paths: {join(cfg.allow)}",
             f"- never changed, even under the allowed paths: {join(cfg.protected)}",
@@ -244,6 +276,16 @@ def rules_text(cfg: Config, top_caller: str = "") -> str:
             *outside_in,
         ]
     )
+
+
+def agent_models(stdout: str) -> str:
+    """Return the models a JSON answer reports (``modelUsage`` keys, comma-joined), or ""."""
+    try:
+        data = json.loads(stdout)
+    except ValueError:
+        return ""
+    usage = data.get("modelUsage") if isinstance(data, dict) else None
+    return ",".join(sorted(str(k) for k in usage)) if isinstance(usage, dict) else ""
 
 
 def agent_output(stdout: str) -> tuple[str, float | None]:

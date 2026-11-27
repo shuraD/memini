@@ -5,6 +5,7 @@ Your job: implement the specification below so that the sealed acceptance tests 
 
 Rules:
 - You may change files only under: $allowed_paths
+- Never change or create anything in (refused by the path gate and the watch, the task is rejected): $forbidden_paths
 $test_rule
   Any change outside the allowed paths rejects the whole task.
 - Write the minimal, typed (mypy --strict), documented, generic code. No business names, no hardcoded vocabularies, no prompts in code. Follow AGENTS.md.

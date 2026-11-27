@@ -193,6 +193,10 @@ setup = [["uv", "sync", "--frozen"]]        # run in every new worktree
 pytest_args = ["-o", "addopts=", "-p", "no:cacheprovider"]
 # lint run on QA's test files before they are sealed ({files} = those files); a failure gives QA
 # one retry, then rejects the slice before any coder runs (LP-02, 2026-11-15)
+# the formatter of the format gate and of qa_lint, run on the files each coder and QA
+# test-writer run changed before any gate (owner 2026-11-27: "why after coding agent finish the
+# formatting is not running as part of it?"); {files} = the agent's changed Python files
+autofix = [["{python}", "-m", "ruff", "format", "--quiet", "{files}"]]
 qa_lint = [
   ["{python}", "-m", "ruff", "check", "{files}"],
   ["{python}", "-m", "ruff", "format", "--check", "{files}"],
@@ -214,6 +218,12 @@ reference_tools = "Bash(git -C {repo} show *),Bash(git -C {repo} diff *),Bash(gi
 
 max_coder_attempts = 2
 merge_retries = 3
+# the env example files whose keys every agent gets as the source of per-environment values
+# (host, port, URI, paths, credentials, model names, timeouts): the no-hard-coding gate's list
+env_key_source = { file = "config/gates.toml", key = "gates.no_hardcoding.env_examples" }
+# written by the housekeeping of git itself (repack runs update-server-info) in the shared .git
+# of parallel runs; the refs it lists are watched one by one (baseline-03-07, -03-19, -06-03)
+git_generated = ["info/refs"]
 # slices that may run at once (owner 2026-11-15: many agents, not one serial line). Above 1 only
 # with the docker executor, where coder code cannot reach the host's state or git refs; the
 # local executor always runs one slice at a time. Each run is its own process with one-shot
@@ -539,6 +549,13 @@ ci_step = "Format"
 stages = ["slice", "merge"]
 
 [[gates]]
+# the coder meets a literal of a configured value during its attempts, not first at the squash
+# commit's hook (baseline-07-02 failed there, 2026-11-27)
+name = "no-hardcoding"
+ci_step = "No hard-coding"
+stages = ["slice", "merge"]
+
+[[gates]]
 name = "lint"
 ci_step = "Lint"
 stages = ["slice", "merge"]
@@ -600,7 +617,8 @@ run = ["gitleaks", "git", "--no-banner", "--redact", "--log-opts={base}..HEAD", 
 stages = ["merge"]
 
 # Engines: argv per role. Placeholders (whole argument): {prompt} {settings} {workdir}
-# {max_budget_usd}; inside an argument: {reference_tools} (empty without a reference).
+# {max_budget_usd}, {model} (`--model <name>` from the engine's models for the step, or nothing);
+# inside an argument: {reference_tools} (empty without a reference).
 # stdin = true sends the prompt on stdin. Only Claude loads the guard hook (--settings);
 # the path gate covers every engine.
 [engines.claude]
@@ -608,30 +626,44 @@ author = "Claude"
 env = ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_CONFIG_DIR"]
 stdin = true
 qa = [
-  "claude", "-p", "--settings", "{settings}", "--setting-sources", "",
+  "claude", "-p", "{model}","--settings", "{settings}", "--setting-sources", "",
   "--strict-mcp-config", "--permission-mode", "dontAsk", "--permission-prompts", "none",
   "--allowedTools", "Read,Glob,Grep,Edit,Write,Bash(uv run python -m tools.orchestrator sandbox-pytest *),Bash(uv run ruff *)",
   "--no-session-persistence", "--output-format", "json", "--max-budget-usd", "{max_budget_usd}",
 ]
 coder = [
-  "claude", "-p", "--settings", "{settings}", "--setting-sources", "",
+  "claude", "-p", "{model}","--settings", "{settings}", "--setting-sources", "",
   "--strict-mcp-config", "--permission-mode", "dontAsk", "--permission-prompts", "none",
   "--allowedTools", "Read,Glob,Grep,Edit,Write,Bash(uv run python -m tools.orchestrator sandbox-pytest *),Bash(uv run ruff *),Bash(uv run mypy *){reference_tools}",
   "--no-session-persistence", "--output-format", "json", "--max-budget-usd", "{max_budget_usd}",
 ]
 audit = [
-  "claude", "-p", "--setting-sources", "", "--strict-mcp-config",
+  "claude", "-p", "{model}","--setting-sources", "", "--strict-mcp-config",
   "--permission-mode", "dontAsk", "--permission-prompts", "none", "--tools", "",
   "--no-session-persistence", "--output-format", "json", "--max-budget-usd", "{max_budget_usd}",
 ]
 # optional: the skeleton stage's author (reads anywhere the guard allows, the inventory too, writes
 # its documents, runs the read-only skeleton and inventory checks)
 architect = [
-  "claude", "-p", "--settings", "{settings}", "--setting-sources", "",
+  "claude", "-p", "{model}","--settings", "{settings}", "--setting-sources", "",
   "--strict-mcp-config", "--permission-mode", "dontAsk", "--permission-prompts", "none",
   "--allowedTools", "Read,Glob,Grep,Edit,Write,Bash(uv run python -m tools.orchestrator skeleton-check *),Bash(uv run python -m tools.orchestrator inventory-check *),Bash(uv run python -m tools.orchestrator docs-check *)",
   "--no-session-persistence", "--output-format", "json", "--max-budget-usd", "{max_budget_usd}",
 ]
+# the model of each step (owner 2026-11-27: "the model weaker put only on steps that are ot
+# complicated, where we need the strong capability use betetr one"); a step not listed gets no
+# --model. Steps: the code roles qa, coder, review (QA's test-diff review), verify, audit; the
+# stage names (spec); architect (skeleton stage); planner (every tool-less ask: planner,
+# architect, vp-rnd routing and split; they share one call, so the strong model).
+[engines.claude.models]
+spec = "claude-opus-5-5"       # writes the slice spec and its hidden tests from the cards
+architect = "claude-opus-5-5"  # designs the skeleton, schema, library and reuse documents
+planner = "claude-opus-5-5"    # validates and reissues tickets, answers design asks, splits
+qa = "claude-opus-5-5"         # writes the acceptance tests from the spec
+coder = "claude-opus-5-5"      # implements the slice
+verify = "claude-opus-5-5"     # judges every card requirement against the code (not short)
+audit = "claude-opus-5-5"      # finds cheating in the whole diff (unsure: strong model)
+review = "claude-sonnet-5-5"   # approves or rejects one test diff with a short reason
 
 [engines.gemini]
 author = "Gemini"

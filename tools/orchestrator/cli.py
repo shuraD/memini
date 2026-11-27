@@ -925,7 +925,7 @@ def _blocked(st: state.State, entries: Sequence[state.QueueEntry]) -> set[str]:
 
 
 def _reap(st: state.State, running: dict[str, Any], failed: set[str]) -> None:
-    """Collect finished runs: a merged one is marked done, any other one is failed."""
+    """Collect finished runs: merged ones are done, released ones run again, others failed."""
     for task_id, proc in list(running.items()):
         code = proc.poll()
         if code is None:
@@ -933,6 +933,8 @@ def _reap(st: state.State, running: dict[str, Any], failed: set[str]) -> None:
         del running[task_id]
         if code == 0 and _done(st, task_id):
             st.mark_done(task_id)
+        elif (st.task(task_id) or {}).get("status") in _FREE:  # a rerun on the latest main
+            print(f"{task_id}: released by its run; it runs again")
         else:
             failed.add(task_id)
             print(f"{task_id}: run ended with exit {code}; its dependents wait")

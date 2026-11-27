@@ -159,12 +159,18 @@ def flow_brief(
     )
 
 
-def _ask(cfg: Config, prompt: str) -> str:
-    """Run the audit engine once (no tools) and return its answer text."""
+def _ask(cfg: Config, prompt: str, step: str = "planner") -> str:
+    """Run the audit engine once (no tools) as ``step`` (its model); return the answer text."""
     name = engine.pick_engines(cfg, None)["audit"]
     with tempfile.TemporaryDirectory(prefix="memini-plan-") as tmp:
         argv = engine.command(
-            cfg, name, "audit", workdir=Path(tmp), settings=Path(tmp) / "none.json", prompt=prompt
+            cfg,
+            name,
+            "audit",
+            workdir=Path(tmp),
+            settings=Path(tmp) / "none.json",
+            prompt=prompt,
+            step=step,
         )
         res = executor_for("local", cfg.env_allow).run(
             argv,
