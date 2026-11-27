@@ -136,6 +136,24 @@ def test_short_property_word_inside_a_query_is_refused(
     assert code == 1
 
 
+MULTI = 'Q = (\n    f"MATCH (n) WHERE n.`{p.%s}` = 1 "\n    f"RETURN n.%s, %s(n)"\n)\n'
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        (MULTI % ("tag", "x", "count"), 0),  # the property name read from config
+        (MULTI % ("x", "x", "tag"), 0),  # a query-language function of the same name
+        (MULTI % ("x", "tag", "count"), 1),  # the property name written as text
+    ],
+)
+def test_multi_line_query_counts_only_its_literal_text(
+    repo: Path, capsys: pytest.CaptureFixture[str], text: str, code: int
+) -> None:
+    """B-orchestrator-045: f-string {placeholders} and calls like labels(n) are not literals."""
+    assert _check(repo, "src/a.py", text, capsys)[0] == code
+
+
 @pytest.mark.parametrize("word", ["tag", "description"])
 def test_short_or_common_word_in_plain_use_is_not_refused(
     repo: Path, capsys: pytest.CaptureFixture[str], word: str

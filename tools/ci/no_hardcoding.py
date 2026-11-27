@@ -77,7 +77,9 @@ class Term:
         if self.in_query:
             if query is None or not query.search(literal):
                 return False
-            return re.search(rf"(?<!\w){re.escape(self.text)}(?!\w)", literal) is not None
+            # a word called like a function is the query language's own (Cypher labels(n))
+            word = rf"(?<!\w){re.escape(self.text)}(?!\w)(?!\s*\()"
+            return re.search(word, literal) is not None
         if self.exact:
             return literal == self.text
         flags = re.IGNORECASE if self.fold else 0
@@ -294,6 +296,28 @@ def _waiver(s: Settings, line: str) -> str:
     return m.group(1) if m else ""
 
 
+def _placeholders(tree: ast.AST, lines: list[str]) -> dict[int, list[tuple[int, int]]]:
+    """Return, per line, the column spans of f-string placeholders (``{expr}``) on it."""
+    out: dict[int, list[tuple[int, int]]] = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FormattedValue):
+            continue
+        first, last = node.lineno, node.end_lineno or node.lineno
+        for n in range(first, last + 1):
+            start = node.col_offset if n == first else 0
+            stop = (node.end_col_offset or 0) if n == last else len(lines[n - 1].encode())
+            out.setdefault(n, []).append((start, stop))
+    return out
+
+
+def _blank(line: str, spans: Iterable[tuple[int, int]]) -> str:
+    """Return ``line`` with the byte column ``spans`` replaced by spaces."""
+    raw = bytearray(line.encode())
+    for start, stop in spans:
+        raw[start:stop] = b" " * (stop - start)
+    return raw.decode(errors="replace")
+
+
 def scan_python(path: str, text: str, added: set[int] | None, s: Settings) -> list[Finding]:
     """Return the findings in string literals of ``text`` on ``added`` lines (None = all)."""
     try:
@@ -302,6 +326,7 @@ def scan_python(path: str, text: str, added: set[int] | None, s: Settings) -> li
         return []  # the lint gates report broken syntax
     lines = text.splitlines()
     skip = _docstrings(tree)
+    holes = _placeholders(tree, lines)
     out: list[Finding] = []
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Constant) and isinstance(node.value, str)) or id(node) in skip:
@@ -311,7 +336,8 @@ def scan_python(path: str, text: str, added: set[int] | None, s: Settings) -> li
             if added is not None and n not in added:
                 continue
             # a one-line literal is matched by its value; a multi-line one by each added line
-            probe = node.value if end == node.lineno else lines[n - 1]
+            # (an f-string's {placeholders} are code, not literal text: they are blanked)
+            probe = node.value if end == node.lineno else _blank(lines[n - 1], holes.get(n, ()))
             for term in s.terms:
                 if term.applies(path) and term.hits(probe, s.query):
                     out.append(Finding(path, n, term.text, term.origin, _waiver(s, lines[n - 1])))
