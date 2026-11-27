@@ -39,6 +39,7 @@ from tools.orchestrator import (
     gates,
     gitops,
     moves,
+    pause,
     skeletonstage,
     spec,
     split,
@@ -221,6 +222,9 @@ def _run_locked(cfg: Config, task: Task, sp: spec.Spec, known_ids: Collection[st
         state.inbox_append(cfg, task.task_id, "orchestrator error (task blocked)", 1, reason)
         _tool_broke(cfg, task.task_id, reason)
         outcome = Outcome(task.task_id, FAILED, reason, run.wt)
+    rejected = outcome.status in (REJECTED, FAILED, pause.NEEDS_REVIEW)
+    if pause.hold(cfg, task.task_id, outcome.reason if rejected else "") and rejected:
+        outcome = dataclasses.replace(outcome, status=pause.WAITING)  # no attempt, no dispute
     st.update(
         task.task_id,
         outcome.status,
@@ -301,6 +305,7 @@ class _Run:
         self.gate_env: dict[str, str] = {}
         # gate passes reused while their inputs stay the same (main unmoved: no second pass)
         self.gate_reuse = gates.GateReuse(exclude=LEDGER_FILES)
+        self.main_fails: dict[str, gates.Failure] | None = None  # the gates' failures on base
 
     # -------------------------------------------------------------- top level
     def go(self) -> Outcome:
@@ -436,6 +441,10 @@ class _Run:
     ) -> Result:
         cfg = self.cfg
         name = self.engines[{"review": "qa", "verify": "audit"}.get(role, role)]
+        capped = pause.over_cap(cfg, self.run_dir)  # owner 2026-11-27: protect the money
+        if capped:
+            state.inbox_append(cfg, self.task_id, "ticket stopped at its cap", 2, capped)
+            raise _Stop(pause.NEEDS_REVIEW, capped)
         self.calls += 1
         settings_path = self.run_dir / f"{self.calls:02d}-{role}-settings.json"
         guard = self.run_dir / f"{self.calls:02d}-{role}-guard.json"
@@ -936,14 +945,41 @@ class _Run:
         )
 
     def _gate_slice(self, snap: str, base: str, files: list[str]) -> list[gates.Failure]:
+        """Return the failures of ``snap``; stop when a gate fails the same way on ``base``."""
         cfg = self.cfg
         self._fresh(self.gate_wt, snap)
         run = self._gate_run(self.gate_wt, snap, files)
         fails = gates.qa_test_failures(cfg, self.ex, run, self._gate_tests(files))
-        fails += gates.run_gates(
+        own = gates.run_gates(
             cfg, self.ex, run, "slice", base, host=self.host, reuse=self.gate_reuse
         )
-        return fails + self._holdout(snap)
+        self._stop_if_not_the_coders(own, base, files)
+        return fails + own + self._holdout(snap)
+
+    def _stop_if_not_the_coders(
+        self, own: list[gates.Failure], base: str, files: list[str]
+    ) -> None:
+        """Stop the ticket when a failed gate fails the same way before the coder's change.
+
+        Owner 2026-11-27: "code shoudl run in optimal way" - a retry cannot fix a gate that main
+        or the check itself breaks; the ticket waits for that fix (``[pause]`` cause main:<gate>)
+        and the pipeline pauses, instead of spending the coder's next attempt. The gates run
+        again on ``base`` once per ticket; no agent runs.
+        """
+        if not own:
+            return
+        if self.main_fails is None:
+            self._fresh(self.gate_wt, base)
+            run = self._gate_run(self.gate_wt, base, files)
+            found = gates.run_gates(
+                self.cfg, self.ex, run, "slice", base, host=self.host, reuse=self.gate_reuse
+            )
+            self.main_fails = {f.gate: f for f in found}
+        for f in own:
+            m = self.main_fails.get(f.gate)
+            if m and set(f.findings) <= set(m.findings) and set(f.tests) <= set(m.tests):
+                why = f"gate {f.gate} fails on main too, before the coder's change: {m.summary()}"
+                raise _Stop(FAILED, why[:1500])
 
     def _gate_tests(self, files: list[str]) -> list[str]:
         """Return the tests the QA acceptance gate runs: all ``files``, or only the ticket's own.

@@ -184,6 +184,13 @@ def handoff(
             fh.write(f"{sep}{line}\n")
 
 
+def _paused(cfg: Config, name: str) -> bool:
+    """Return True while a pause stops stage ``name`` (its queue's or the whole pipeline's)."""
+    from tools.orchestrator import pause  # noqa: PLC0415  (pause posts moves, which import us)
+
+    return pause.paused(cfg, stage(cfg, name).queue.name) is not None
+
+
 def run_stage(
     cfg: Config,
     name: str,
@@ -191,6 +198,7 @@ def run_stage(
     workers: int,
     launch: Callable[[StageItem], Any],
     pause: float = 2.0,
+    lift: Callable[[], Sequence[str]] | None = None,
 ) -> int:
     """Run stage ``name``'s queue with up to ``workers`` tasks at once; return the exit code.
 
@@ -213,6 +221,8 @@ def run_stage(
                 if code != 0 or rec.status(task_id) != DONE:
                     failed.add(task_id)
                     print(f"{name}/{task_id}: ended with exit {code}; its dependents wait")
+            if lift is not None:
+                failed -= set(lift())  # a fix or the reset time released them: they run again
             ids = {i.task_id for i in items}
             done = {i.task_id for i in items if rec.status(i.task_id) == DONE}
             blocked = {
@@ -239,7 +249,7 @@ def run_stage(
                 cands,
                 merged=met,
                 running=dict.fromkeys(running, ()),
-                free=workers - len(running),
+                free=0 if _paused(cfg, name) else workers - len(running),
             ):
                 print(f"{name}/{task_id}: started")
                 running[task_id] = launch(by_id[task_id])

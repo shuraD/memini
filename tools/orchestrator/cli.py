@@ -29,6 +29,7 @@ from tools.orchestrator import (
     layout,
     metrics,
     moves,
+    pause,
     pipeline,
     planner,
     planstage,
@@ -184,6 +185,7 @@ def _cmd_run_queue(cfg: config.Config, args: argparse.Namespace) -> int:
             stages.stage(cfg, args.stage).name,
             workers=max(1, args.workers),
             launch=_stage_launcher(args, args.stage),
+            lift=lambda: _lift(cfg),
         )
     workers = min(args.workers, cfg.max_parallel)
     if workers > 1 and cfg.parallel:
@@ -242,6 +244,7 @@ def run_queue_parallel(
         seen |= {e.task_id for e in new}
         by_id = {e.task_id: e for e in entries}
         _reap(st, running, failed)
+        failed -= set(_lift(cfg))  # a fix on main released them: they run again
         merged = {e.task_id for e in entries if _done(st, e.task_id)}
         # a dependency may be merged from another work unit's queue (GS-22 needs LP-08)
         merged |= {d for e in entries for d in _deps(e) if _done(st, d)}
@@ -256,9 +259,8 @@ def run_queue_parallel(
             and _holdout_ready(cfg, e.task_id)
         ]
         busy = {t: _entry_paths(by_id[t]) for t in running}
-        for task_id in schedule.pick(
-            cands, merged=merged, running=busy, free=workers - len(running)
-        ):
+        free = 0 if _paused(cfg) else workers - len(running)
+        for task_id in schedule.pick(cands, merged=merged, running=busy, free=free):
             print(f"{task_id}: started")
             running[task_id] = launch(by_id[task_id])
         if not running and not _upstream_busy(cfg, wait_upstream, started):
@@ -1003,6 +1005,9 @@ def _run_queue_serial(cfg: config.Config, args: argparse.Namespace) -> int:
     ids = {e.task_id for e in entries}
     while True:
         progress, waiting = False, []
+        _lift(cfg)
+        if _paused(cfg):
+            return _EXIT_WAITING
         for entry in entries:
             if _done(st, entry.task_id):
                 if entry.task_id not in st.queue_done():
@@ -1137,37 +1142,91 @@ def _set_aside(cfg: config.Config, task_id: str) -> None:
         )
 
 
-def _cmd_release(cfg: config.Config, args: argparse.Namespace) -> int:  # noqa: PLR0911
+def _cmd_release(cfg: config.Config, args: argparse.Namespace) -> int:
     if stages.is_withdrawn(cfg, args.task_id):
         print(f"{args.task_id}: withdrawn is final; only the owner reopens")
         return 1
     if args.stage != config.CODE_STAGE:
-        rec = stages.StageState(cfg, stages.stage(cfg, args.stage).name)
-        try:
-            with state.task_lock(cfg, f"{args.stage}-{args.task_id}"):
-                if rec.status(args.task_id) is None:
-                    print(f"{args.stage}/{args.task_id}: unknown task")
-                    return 1
-                rec.set(args.task_id, stages.RELEASED, args.reason)
-                _set_aside(cfg, args.task_id)
-        except state.BusyError as exc:
-            print(f"{args.stage}/{args.task_id}: not released: {exc}")
-            return 1
-        print(f"{args.stage}/{args.task_id}: released")
-        return 0
+        said = _release_any(cfg, args.task_id, args.reason, args.stage)
+        print(f"{args.stage}/{args.task_id}: {said}")
+        return 0 if said == "released" else 1
+    said = _release_code(cfg, args.task_id, args.reason)
+    print(f"{args.task_id}: {said}")
+    return 0 if said == "released" else 1
+
+
+def _release_code(cfg: config.Config, task_id: str, reason: str) -> str:
+    """Release a code task (never while it runs); return "released" or why not."""
     st = state.State(cfg)
     try:
-        with state.run_lock(cfg, args.task_id):  # never release a task while it runs
-            if st.task(args.task_id) is None:
-                print(f"{args.task_id}: unknown task")
-                return 1
-            st.update(args.task_id, "released", reason=args.reason)
-            _set_aside(cfg, args.task_id)
+        with state.run_lock(cfg, task_id):  # never release a task while it runs
+            if st.task(task_id) is None:
+                return "unknown task"
+            st.update(task_id, "released", reason=reason)
+            _set_aside(cfg, task_id)
+            pause.reset_cap(cfg, cfg.state_dir / "runs" / task_id)  # a fresh budget
     except state.BusyError as exc:
-        print(f"{args.task_id}: not released: {exc}")
-        return 1
-    print(f"{args.task_id}: released")
+        return f"not released: {exc}"
+    return "released"
+
+
+def _scope(cfg: config.Config, args: argparse.Namespace) -> str | None:
+    """Return the pause scope ``--all``/``--queue`` names, None for an unknown queue."""
+    if args.all:
+        return pause.ALL
+    if args.queue in cfg.code_queues:
+        return cfg.code_queues[args.queue].queue.name
+    named = [s.queue.name for s in cfg.stages if s.name == args.queue]
+    return named[0] if named else None
+
+
+def _cmd_pause(cfg: config.Config, args: argparse.Namespace) -> int:
+    scope = _scope(cfg, args)
+    if scope is None:
+        print(f"unknown queue {args.queue!r}")
+        return 2
+    pause.pause(cfg, scope, args.cause, args.by)
+    print(f"{scope}: paused ({args.cause})")
     return 0
+
+
+def _cmd_resume(cfg: config.Config, args: argparse.Namespace) -> int:
+    scope = _scope(cfg, args)
+    if scope is None:
+        print(f"unknown queue {args.queue!r}")
+        return 2
+    print(f"{scope}: {'resumed' if pause.resume(cfg, scope, args.by) else 'was not paused'}")
+    return 0
+
+
+def _lift(cfg: config.Config) -> list[str]:
+    """Lift the pauses a fix on main or the reset time clears; release the tickets it frees."""
+    return pause.lift(cfg, lambda t, r, stage: _release_any(cfg, t, r, stage) == "released")
+
+
+def _release_any(cfg: config.Config, task_id: str, reason: str, stage: str) -> str:
+    """Release a task of ``stage`` (never while it runs); return "released" or why not."""
+    if stage == config.CODE_STAGE:
+        return _release_code(cfg, task_id, reason)
+    rec = stages.StageState(cfg, stages.stage(cfg, stage).name)
+    try:
+        with state.task_lock(cfg, f"{stage}-{task_id}"):
+            if rec.status(task_id) is None:
+                return "unknown task"
+            rec.set(task_id, stages.RELEASED, reason)
+            _set_aside(cfg, task_id)
+            pause.reset_cap(cfg, cfg.state_dir / "runs" / f"{task_id}.{stage}")
+    except state.BusyError as exc:
+        return f"not released: {exc}"
+    return "released"
+
+
+def _paused(cfg: config.Config) -> bool:
+    """Return True (and say why) when this queue may start no new ticket."""
+    found = pause.paused(cfg, pause.scope_of(cfg))
+    if found:
+        print(f"paused ({found['cause']}): no new ticket starts")
+    return found is not None
 
 
 def _cmd_withdraw(cfg: config.Config, args: argparse.Namespace) -> int:
@@ -1234,6 +1293,17 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     rel.add_argument("task_id")
     rel.add_argument("--reason", default="released by the owner")
     rel.add_argument("--stage", default=config.CODE_STAGE, help="the task's stage (default code)")
+    pz = add("pause", "stop a queue or the whole pipeline until a fix: no new ticket starts")
+    pz_where = pz.add_mutually_exclusive_group(required=True)
+    pz_where.add_argument("--all", action="store_true", help="the whole pipeline")
+    pz_where.add_argument("--queue", help="a code queue name or a stage name")
+    pz.add_argument("--cause", required=True, help="the cause id a fix commit will declare")
+    pz.add_argument("--by", default="devops")
+    rs = add("resume", "lift a pause (a fix commit on main lifts it by itself)")
+    rs_where = rs.add_mutually_exclusive_group(required=True)
+    rs_where.add_argument("--all", action="store_true", help="the whole pipeline")
+    rs_where.add_argument("--queue", help="a code queue name or a stage name")
+    rs.add_argument("--by", default="devops")
     wd = add("withdraw", "close a ticket for good: never run again, open moves cancelled")
     wd.add_argument("task_id")
     wd.add_argument("--by", required=True, help="the role that withdraws it")
@@ -1401,6 +1471,8 @@ _COMMANDS = {
     "sandbox-pytest": _cmd_sandbox_pytest,
     "status": _cmd_status,
     "release": _cmd_release,
+    "pause": _cmd_pause,
+    "resume": _cmd_resume,
     "stage-run": _cmd_stage_run,
     "enqueue": _cmd_enqueue,
     "metrics": _cmd_metrics,

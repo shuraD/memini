@@ -32,6 +32,7 @@ from tools.orchestrator import (
     gates,
     gitops,
     moves,
+    pause,
     spec,
     stages,
     state,
@@ -83,12 +84,15 @@ def run(cfg: Config, stage_spec: StageSpec, task_id: str, job: type[_Job] | None
             try:
                 runner.go()
             except _Stop as stop:
-                rec.set(task_id, stop.status, stop.reason)
-                state.inbox_append(
-                    cfg, task_id, f"{stage_spec.name} stage {stop.status}", 1, stop.reason
-                )
-                _dead_end(cfg, stage_spec, task_id, stop.status, stop.reason)
-                print(f"{stage_spec.name}/{task_id}: {stop.status}: {stop.reason}")
+                waits = pause.hold(cfg, task_id, stop.reason, stage=stage_spec.name)
+                status = pause.WAITING if waits else stop.status  # waiting: no dispute
+                rec.set(task_id, status, stop.reason)
+                if not waits:
+                    state.inbox_append(
+                        cfg, task_id, f"{stage_spec.name} stage {stop.status}", 1, stop.reason
+                    )
+                    _dead_end(cfg, stage_spec, task_id, stop.status, stop.reason)
+                print(f"{stage_spec.name}/{task_id}: {status}: {stop.reason}")
                 return 1
             except Exception as exc:  # any crash must leave the task blocked, not active
                 reason = f"unexpected error {type(exc).__name__}: {exc}"
@@ -97,6 +101,7 @@ def run(cfg: Config, stage_spec: StageSpec, task_id: str, job: type[_Job] | None
                 _dead_end(cfg, stage_spec, task_id, FAILED, reason)
                 print(f"{stage_spec.name}/{task_id}: {FAILED}: {reason}")
                 return 1
+            pause.hold(cfg, task_id, "", stage=stage_spec.name)  # a done task breaks a streak
             rec.set(task_id, stages.DONE, f"handed to {stage_spec.next}")
             print(f"{stage_spec.name}/{task_id}: done, handed to {stage_spec.next}")
             return 0
@@ -224,6 +229,9 @@ class _Job:
     def _agent(self, sources: list[str], failures: str) -> None:
         cfg, item = self.cfg, self.item
         name = engine.pick_engines(cfg, None)["qa"]
+        capped = pause.over_cap(cfg, self.run_dir)  # owner 2026-11-27: protect the money
+        if capped:
+            raise _Stop(pause.NEEDS_REVIEW, capped)
         self.calls += 1
         settings_path = self.run_dir / f"{self.calls:02d}-{self.stage.name}-settings.json"
         guard = self.run_dir / f"{self.calls:02d}-{self.stage.name}-guard.json"

@@ -24,7 +24,7 @@ from tests.gates.test_orchestrator import (  # noqa: F401  (env is a fixture)
     env,
 )
 from tests.gates.test_orchestrator_reachability import _git, _no_git_env  # noqa: F401 (autouse)
-from tools.orchestrator import config, engine, gates, gitops, moves, pipeline, state
+from tools.orchestrator import config, engine, gates, gitops, moves, pause, pipeline, state
 
 
 def _repo(tmp_path: Path) -> Path:
@@ -123,9 +123,10 @@ def test_an_engine_that_did_not_run_stops_on_the_tool_not_as_an_answer(
     _plan(env, monkeypatch, coder=[{"exit": 1, "stdout": limit}])
     cfg = _cfg(env)
     out = pipeline.run_task(cfg, _task(env))
-    assert out.status == "failed"
+    assert out.status == pause.WAITING  # owner 2026-11-27: it waits for the reset, no attempt
     assert "did not run (exit 1)" in out.reason
-    assert [m["task"] for m in moves.open_for(cfg, "devops") if m["kind"] == "tool"] == [TASK]
+    assert pause.paused(cfg, pause.scope_of(cfg))["cause"] == "engine:down"
+    assert {m["task"] for m in moves.open_for(cfg, "devops") if m["kind"] == "tool"} == {TASK}
     assert not [m for m in moves.open_for(cfg, "planner") if m["kind"] == "dispute"]
 
 

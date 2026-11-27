@@ -795,3 +795,36 @@ workers = 1
 
 [roles.devops]
 workers = 1
+
+# Pause, resume and caps (owner 2026-11-27: "we have a problem so we should beable to stop all
+# of them and wait till the fix"; "approve: automatic restart of tickets whose rejection cause is
+# fixed"; "we need to protect from spenting the money"; "code shoudl run in optimal way").
+# A rejection's reason is read into cause ids (id template -> regex; {1} = the first group). A
+# pipeline-side cause pauses `scope` ("all" or "queue") the first time; any other cause on
+# `repeat` tickets in a row pauses it too (repeat_ignore never counts). The tickets wait (no
+# attempt, no planner dispute); one devops move, one owner inbox line. A `timed` cause resumes
+# by itself at the reset time the engine names (until_pattern) or after wait_minutes. A commit
+# on main with "<fix_trailer>: <id>" (or `resume`) lifts a pause and releases the waiting tickets
+# it frees, at most max_restarts times each. A ticket stops (needs_review) once its agent runs
+# since its last release cost max_ticket_usd or number max_agent_runs.
+[pause]
+repeat = 3
+scope = "all"
+max_restarts = 2
+fix_trailer = "Fixes-Cause"
+pipeline_side = ["engine:down", "main:{1}"]
+repeat_ignore = ["tests:qa"]
+timed = ["engine:down"]
+until_pattern = 'resets (?P<time>\d{1,2}(?::\d{2})?\s*[ap]m) \((?P<tz>[^)]+)\)'
+margin_minutes = 2
+wait_minutes = 30
+max_ticket_usd = 8.0
+max_agent_runs = 10
+
+[pause.causes]
+"gate:{1}" = 'gate ([\w-]+) failed'
+"main:{1}" = 'gate ([\w-]+) fails on main too'
+"tests:qa" = 'QA acceptance tests \[[^\]]+\] failed'
+"engine:down" = 'engine \S+ did not run'
+"rebase:main" = 'does not rebase cleanly'
+"cap:ticket" = 'ticket cap reached'

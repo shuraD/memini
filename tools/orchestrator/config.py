@@ -285,6 +285,25 @@ class Layout:
 
 
 @dataclass(frozen=True)
+class Pause:
+    """Pause and resume (``[pause]``): which rejections wait for a fix (owner 2026-11-27)."""
+
+    repeat: int = 0  # the same cause on this many tickets in a row pauses; 0 = never
+    scope: str = "all"  # what the repeat rule pauses: "all" or "queue" (the ticket's queue)
+    max_restarts: int = 2  # automatic releases per ticket once its causes are fixed
+    fix_trailer: str = "Fixes-Cause"  # the commit trailer that declares fixed cause ids
+    causes: Mapping[str, str] = dataclasses.field(default_factory=dict)  # id template -> regex
+    pipeline_side: tuple[str, ...] = ()  # causes the coder cannot fix: wait and pause at once
+    repeat_ignore: tuple[str, ...] = ()  # causes the repeat rule never counts (the coder's own)
+    timed: tuple[str, ...] = ()  # causes whose pause ends by itself (the usage limit)
+    until_pattern: str = ""  # regex with groups time and tz: when a timed cause resets
+    margin_minutes: int = 2  # added to the reset time
+    wait_minutes: int = 30  # a timed pause with no reset time in its reason
+    max_ticket_usd: float = 0.0  # agent dollars per ticket since its last release; 0 = no cap
+    max_agent_runs: int = 0  # agent runs per ticket since its last release; 0 = no cap
+
+
+@dataclass(frozen=True)
 class Config:
     """Every setting the orchestrator uses (see ``config.toml`` for their meaning)."""
 
@@ -391,6 +410,7 @@ class Config:
     inventory: Inventory = Inventory()
     census: Census = Census()
     layout: Layout = Layout()
+    pause: Pause = Pause()
     split: Split = Split()
     # the plan stage refuses a module plan whose dependency chain needs more waves than this
     plan_max_waves: int = 4
@@ -895,6 +915,40 @@ def _layout(raw: Mapping[str, Any], defaults: Mapping[str, Any]) -> Layout:
     )
 
 
+def _pause(raw: Mapping[str, Any]) -> Pause:
+    """Return the ``[pause]`` settings; every cause regex must compile."""
+    causes = {str(k): str(v) for k, v in dict(raw.get("causes", {})).items()}
+    for cid, pattern in causes.items():
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            msg = f"[pause] causes {cid!r}: {exc}"
+            raise ConfigError(msg) from exc
+    until_pattern = str(raw.get("until_pattern", ""))
+    if until_pattern and not {"time", "tz"} <= set(re.compile(until_pattern).groupindex):
+        msg = "[pause] until_pattern needs the named groups time and tz"
+        raise ConfigError(msg)
+    scope = str(raw.get("scope", "all"))
+    if scope not in ("all", "queue"):
+        msg = f"[pause] scope must be 'all' or 'queue', not {scope!r}"
+        raise ConfigError(msg)
+    return Pause(
+        repeat=int(raw.get("repeat", 0)),
+        scope=scope,
+        max_restarts=int(raw.get("max_restarts", 2)),
+        fix_trailer=str(raw.get("fix_trailer", "Fixes-Cause")),
+        causes=causes,
+        pipeline_side=_strs(raw, "pipeline_side"),
+        repeat_ignore=_strs(raw, "repeat_ignore"),
+        timed=_strs(raw, "timed"),
+        until_pattern=until_pattern,
+        margin_minutes=int(raw.get("margin_minutes", 2)),
+        wait_minutes=int(raw.get("wait_minutes", 30)),
+        max_ticket_usd=float(raw.get("max_ticket_usd", 0.0)),
+        max_agent_runs=int(raw.get("max_agent_runs", 0)),
+    )
+
+
 def load_config(
     repo: Path,
     *,
@@ -1039,6 +1093,7 @@ def load_config(
         skeleton=_skeleton(repo, raw.get("skeleton", {}), version_file, roles),
         inventory=_inventory(repo, raw.get("inventory", {})),
         layout=_layout(raw.get("layout", {}), layout_defaults),
+        pause=_pause(raw.get("pause", {})),
         split=_split(
             raw.get("split", {}),
             {n: r for n, r in roles.items() if r.queue in code_queues},
