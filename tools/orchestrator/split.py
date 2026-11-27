@@ -310,13 +310,7 @@ def reach(rows: Sequence[skeleton.Row], start: Sequence[skeleton.Row], outer: se
     that name it as their top caller. A dispatcher (``outer``) reaches only the latter: it calls
     every flow, so its calls are no part of any one flow.
     """
-    callees: dict[str, list[skeleton.Row]] = {}
-    named: dict[str, list[skeleton.Row]] = {}
-    for r in rows:
-        for u in r.used_by:
-            callees.setdefault(u, []).append(r)
-        for t in r.callers:
-            named.setdefault(t, []).append(r)
+    step = _steps(rows, outer)
     seen: set[str] = set()
     todo = list(start)
     while todo:
@@ -324,9 +318,46 @@ def reach(rows: Sequence[skeleton.Row], start: Sequence[skeleton.Row], outer: se
         if key(r) in seen:
             continue
         seen.add(key(r))
-        todo += named.get(r.target, []) if r.top else []
-        todo += callees.get(r.id, []) if r.id and r.target not in outer else []
+        todo += step(r)
     return seen
+
+
+def _steps(
+    rows: Sequence[skeleton.Row], outer: set[str]
+) -> Callable[[skeleton.Row], list[skeleton.Row]]:
+    """Return the rows one row reaches in one step of the skeleton's call graph (``reach``)."""
+    callees: dict[str, list[skeleton.Row]] = {}
+    named: dict[str, list[skeleton.Row]] = {}
+    for r in rows:
+        for u in r.used_by:
+            callees.setdefault(u, []).append(r)
+        for t in r.callers:
+            named.setdefault(t, []).append(r)
+
+    def step(r: skeleton.Row) -> list[skeleton.Row]:
+        return [
+            *(named.get(r.target, []) if r.top else []),
+            *(callees.get(r.id, []) if r.id and r.target not in outer else []),
+        ]
+
+    return step
+
+
+def planned_calls(rows: Sequence[skeleton.Row]) -> dict[tuple[str, str], list[tuple[str, str]]]:
+    """Return the skeleton's planned call edges: ``(file, name)`` -> the ``(file, name)`` it calls.
+
+    The edges are the ones ``flows`` walks: a row's one ``reach`` step, and from a flow's top row
+    to the dispatchers that call it.
+    """
+    outer = dispatchers(rows)
+    step = _steps(rows, outer)
+    out: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    for r in rows:
+        nxt = step(r)
+        if r.top and r.target not in outer:
+            nxt += [d for d in rows if d.id in r.used_by and d.target in outer]
+        out.setdefault((r.file, r.name), []).extend((n.file, n.name) for n in nxt)
+    return out
 
 
 def flows(
@@ -1357,6 +1388,80 @@ def _approved(cfg: Config, version: str, doc: Path) -> list[Line]:
         msg = f"the skeleton {doc.name} changed since the split was written: run split again"
         raise ValueError(msg)
     return lines
+
+
+@dataclass(frozen=True)
+class Part:
+    """A queued ticket's part of its approved split: what the reachability gate and Verifier read.
+
+    ``functions``: ``<file> <name>`` of the functions it builds (a closing ticket: its flow's);
+    ``others``: each of its cards -> the other coding tickets of the split that serve it too;
+    ``calls``: the skeleton's planned call edges (``planned_calls``), none for a closing ticket:
+    its real end-to-end run on real code checks real reachability.
+    """
+
+    functions: tuple[str, ...]
+    others: Mapping[str, tuple[str, ...]]
+    calls: Mapping[tuple[str, str], Sequence[tuple[str, str]]]
+
+
+def _approved_splits(cfg: Config) -> list[tuple[Path, list[Line]]]:
+    """Return ``(skeleton document, ticket rows)`` of every version whose split is usable."""
+    out = []
+    try:
+        names = sorted(set(docfix.versions(cfg).values()))
+    except OSError:
+        return []
+    for version in names:
+        sk = cfg.skeleton.doc(skeletonstage.KIND, version)
+        if not document(cfg, version).is_file() or not sk.is_file():
+            continue
+        try:
+            out.append((sk, _approved(cfg, version, sk)))
+        except (ValueError, OSError):
+            continue  # not approved, or its skeleton changed: plan refuses it too
+    return out
+
+
+def part(cfg: Config, task_id: str) -> Part | None:
+    """Return the ticket's part of its approved split, or None for a ticket of no split."""
+    for sk, lines in _approved_splits(cfg):
+        line = next((x for x in lines if x.ticket == task_id), None)
+        if line is None:
+            continue
+        rows, _ = skeleton.read(sk)
+        by_key = {key(r): r for r in rows}
+        mine = [line] if line.functions else [x for x in lines if x.flow == line.flow]
+        own = {x.ticket for x in mine}
+        return Part(
+            tuple(
+                f"{by_key[k].file} {by_key[k].name}"
+                for x in mine
+                for k in x.functions
+                if k in by_key
+            ),
+            {
+                c: tuple(
+                    x.ticket for x in lines if x.functions and c in x.cards and x.ticket not in own
+                )
+                for c in line.cards
+            },
+            planned_calls(rows) if line.functions else {},
+        )
+    return None
+
+
+def card_tickets(cfg: Config) -> dict[str, set[str]]:
+    """Return each card of the approved splits -> every ticket that lists it (closing ones too).
+
+    A card is done only when all of them merged with it met (``docfix.cards_done``).
+    """
+    out: dict[str, set[str]] = {}
+    for _, lines in _approved_splits(cfg):
+        for x in lines:
+            for c in x.cards if x.ticket else ():
+                out.setdefault(c, set()).add(x.ticket)
+    return out
 
 
 def _queued(cfg: Config) -> set[str]:

@@ -824,7 +824,7 @@ def _cmd_cards_done(cfg: config.Config, args: argparse.Namespace) -> int:
         "marked done, no proof",
         "proven by a merge, not marked done",
     )
-    for head, lines in zip(heads, docfix.cards_done(cfg), strict=True):
+    for head, lines in zip(heads, docfix.cards_done(cfg, split.card_tickets(cfg)), strict=True):
         print(f"{head} ({len(lines)}):")
         print("\n".join(f"  {x}" for x in lines) or "  none")
     return 0

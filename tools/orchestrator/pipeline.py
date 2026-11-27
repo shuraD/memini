@@ -41,6 +41,7 @@ from tools.orchestrator import (
     moves,
     skeletonstage,
     spec,
+    split,
     stages,
     state,
 )
@@ -901,7 +902,10 @@ class _Run:
         # D12 checks the diff: literals the change adds, and graph modules it deletes
         status = gitops.name_status(self.repo, qa_sha, snap)
         hits += gates.graph_literal_problems(self.repo, qa_sha, snap, status, cfg.graph_name_paths)
-        hits += gates.reachability_problems(self.repo, qa_sha, snap, self.sp.top_caller)
+        part = split.part(cfg, self.task_id)  # a split ticket: the skeleton's planned calls count
+        hits += gates.reachability_problems(
+            self.repo, qa_sha, snap, self.sp.top_caller, planned=part.calls if part else None
+        )
         hits += gates.docstring_problems(self.repo, qa_sha, snap, cfg.docstring_paths)
         venv = (self.wt / cfg.python).parents[1]  # the slice's own environment, when it has one
         hits += gates.library_warning_problems(
@@ -1085,6 +1089,21 @@ class _Run:
             return [], ""
         return enqueue.card_text(cfg, ticket.text)
 
+    def _part_text(self) -> str:
+        """Return the Verifier's view of the ticket's part of its cards ("": no split ticket)."""
+        part = split.part(self.cfg, self.task_id)
+        if part is None:
+            return ""
+        others = "\n".join(
+            f"- {card}: {', '.join(ids) or 'none'}" for card, ids in part.others.items()
+        )
+        return engine.render(
+            self.cfg,
+            "verifier_part",
+            functions=", ".join(part.functions) or "none",
+            others=others or "none",
+        )
+
     def _verify(self, attempt: int, qa_sha: str, snap: str, files: list[str]) -> list[str]:
         """Run the Verifier (D8); return the coder's failures. A missing test stops for QA."""
         self.met = []
@@ -1100,6 +1119,8 @@ class _Run:
         scope = "paths: " + ", ".join(self.paths)
         if out_of_scope := str(self.sp.header.get("out_of_scope") or "").strip():
             scope += f"\nout_of_scope:\n{out_of_scope}"
+        if part := self._part_text():  # a split ticket: only its part of each card is judged
+            scope += f"\n{part}"
         prompt = engine.render(
             self.cfg,
             "verifier",

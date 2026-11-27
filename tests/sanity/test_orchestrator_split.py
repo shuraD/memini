@@ -23,6 +23,7 @@ import pytest
 from tools.orchestrator import (
     cli,
     config,
+    docfix,
     enqueue,
     planner,
     schedule,
@@ -970,3 +971,44 @@ def test_a_dependency_missing_from_the_queue_blocks_until_merged(cfg: config.Con
     state.State(cfg).mark_done("GONE")
     stages.run_stage(cfg, cfg.stages[0].name, workers=2, launch=launch, pause=0.0)
     assert started == ["A", "E2E"]
+
+
+def test_a_split_ticket_gets_its_part_of_each_card_and_a_closing_ticket_no_planned_calls(
+    planning: SimpleNamespace,
+) -> None:
+    """Owner 2026-11-27: the Verifier judges only the ticket's part of a card. ``part`` gives a
+    coding ticket its own functions, the other coding tickets serving each of its cards and the
+    skeleton's planned calls; a closing ticket gets its flow's functions and no planned calls;
+    a ticket of no approved split gets nothing."""
+    split.approve(planning.cfg, VERSION, "owner 2026-11-26")
+    lines = split.read(planning.doc)[2]
+    rows = {split.key(r): r for r in skeleton.read(planning.sk)[0]}
+    coding = [x for x in lines if x.functions]
+    shared = next(x for x in coding if any(c in y.cards for y in coding if y != x for c in x.cards))
+    got = split.part(planning.cfg, shared.ticket)
+    assert got is not None
+    assert got.functions == tuple(f"{rows[k].file} {rows[k].name}" for k in shared.functions)
+    for card in shared.cards:
+        want = {y.ticket for y in coding if card in y.cards and y.ticket != shared.ticket}
+        assert set(got.others[card]) == want, card
+    assert (f"{DB}store.py", "put") in got.calls[("src/memini/core/units/api.py", "add")]
+    closing = next(x for x in lines if not x.functions and x.flow == ADD)
+    whole = split.part(planning.cfg, closing.ticket)
+    assert whole is not None and not whole.calls
+    mine = [k for x in lines if x.flow == ADD for k in x.functions]
+    assert whole.functions == tuple(f"{rows[k].file} {rows[k].name}" for k in mine)
+    assert split.part(planning.cfg, "not-a-split-ticket") is None
+
+
+def test_a_card_served_by_several_tickets_is_done_only_when_all_merged_it_met(
+    planning: SimpleNamespace,
+) -> None:
+    """A card is proven by merges only when every ticket of the split that lists it merged with
+    the card met (``split.card_tickets`` -> ``docfix.cards_done``)."""
+    split.approve(planning.cfg, VERSION, "owner 2026-11-26")
+    needs = split.card_tickets(planning.cfg)
+    card, tickets = next((c, sorted(t)) for c, t in needs.items() if len(t) > 1)
+    for n, ticket in enumerate(tickets):
+        state.ops_log(planning.cfg, ticket, "cards_done", "merged", cards=[card], commit=f"{n:040}")
+        proven = docfix.cards_done(planning.cfg, needs)[2]
+        assert any(x.startswith(f"{card}:") for x in proven) == (n == len(tickets) - 1), n

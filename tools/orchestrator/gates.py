@@ -502,8 +502,17 @@ def _parsed(repo: Path, rev: str, paths: Iterable[str]) -> dict[str, dict[str, a
     return out
 
 
-def _reached(files: Mapping[str, Mapping[str, ast.AST]], start: _Key) -> set[_Key]:
-    """Return every scope reached from ``start`` in the name-based call graph of ``files``."""
+def _reached(
+    files: Mapping[str, Mapping[str, ast.AST]],
+    start: _Key,
+    planned: Mapping[_Key, Sequence[_Key]] | None = None,
+) -> set[_Key]:
+    """Return every scope reached from ``start`` in the name-based call graph of ``files``.
+
+    ``planned`` adds call edges ``(file, name) -> callees`` the code does not make yet (the
+    approved skeleton's): a path may mix them with the code's own calls.
+    """
+    planned = planned or {}
     by_name: dict[str, list[_Key]] = {}
     for path, scopes in files.items():
         for qual in scopes:
@@ -526,6 +535,7 @@ def _reached(files: Mapping[str, Mapping[str, ast.AST]], start: _Key) -> set[_Ke
             ]
         for name in _used_names(node):
             todo += by_name.get(name, [])
+        todo += [k for k in planned.get(key, ()) if k[1] in files.get(k[0], {})]
     return seen
 
 
@@ -572,7 +582,13 @@ def docstring_problems(repo: Path, base: str, rev: str, roots: Sequence[str]) ->
 
 
 def reachability_problems(
-    repo: Path, base: str, rev: str, top_caller: str, root: str = _SRC
+    repo: Path,
+    base: str,
+    rev: str,
+    top_caller: str,
+    root: str = _SRC,
+    *,
+    planned: Mapping[_Key, Sequence[_Key]] | None = None,
 ) -> list[str]:
     """Refuse changed code that the ticket's top caller does not reach, or that is still a stub.
 
@@ -593,6 +609,12 @@ def reachability_problems(
     functions of one name are both reached, and the gate never proves a call really happens.
     It refuses only what no reached code names at all (registration through a decorator alone is
     not seen).
+
+    ``planned`` (owner 2026-11-27, "reachability counts the skeleton's planned calls (A)") adds
+    the approved skeleton's call edges ``(file, name) -> callees`` (``split.planned_calls``): a
+    callee ticket runs beside the ticket that writes its caller's body, so a function is reached
+    when a path of real calls or planned calls leads to it. Real reachability on real code is
+    checked by the flow's closing ticket, which passes no planned edges.
     """
     if not top_caller:
         return []
@@ -610,7 +632,7 @@ def reachability_problems(
     )
     if start is None:
         return [f"top caller {top_caller} does not exist"]
-    reached = _reached(files, start)
+    reached = _reached(files, start, planned)
     names = _stub_names(files)
     changed = _changed(repo, base, rev, files)
     touched = {(path, qual) for path, qual, _ in changed}
