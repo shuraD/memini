@@ -22,6 +22,7 @@ from tools.orchestrator import (
     config,
     docfix,
     dockerexec,
+    drift,
     enqueue,
     gates,
     gitops,
@@ -1203,6 +1204,13 @@ def _cmd_resume(cfg: config.Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_drift_check(cfg: config.Config, args: argparse.Namespace) -> int:
+    summary = drift.run(cfg, args.tickets, workers=args.workers)
+    print(summary.read_text(encoding="utf-8").splitlines()[2])
+    print(f"report: {summary}")
+    return 0
+
+
 def _cmd_wait(cfg: config.Config, args: argparse.Namespace) -> int:
     if state.State(cfg).task(args.task_id) is None:
         print(f"{args.task_id}: unknown task")
@@ -1312,6 +1320,11 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     pz_where.add_argument("--queue", help="a code queue name or a stage name")
     pz.add_argument("--cause", required=True, help="the cause id a fix commit will declare")
     pz.add_argument("--by", default="devops")
+    dc = add(
+        "drift-check", "compare unbuilt tickets and specs with their capability lines (read only)"
+    )
+    dc.add_argument("tickets", nargs="*", help="only these tickets (default: every unbuilt one)")
+    dc.add_argument("--workers", type=int, default=4)
     wt = add("wait", "a ticket waits for a cause (ticket:<id> = until it merges), then restarts")
     wt.add_argument("task_id")
     wt.add_argument("--cause", required=True)
@@ -1490,6 +1503,7 @@ _COMMANDS = {
     "pause": _cmd_pause,
     "resume": _cmd_resume,
     "wait": _cmd_wait,
+    "drift-check": _cmd_drift_check,
     "stage-run": _cmd_stage_run,
     "enqueue": _cmd_enqueue,
     "metrics": _cmd_metrics,

@@ -672,6 +672,7 @@ coder = "claude-opus-5-5"      # implements the slice
 verify = "claude-opus-5-5"     # judges every card requirement against the code (not short)
 audit = "claude-opus-5-5"      # finds cheating in the whole diff (unsure: strong model)
 review = "claude-sonnet-5-5"   # approves or rejects one test diff with a short reason
+drift = "claude-opus-5-5"      # compares each unbuilt ticket and spec with its capability lines
 
 [engines.gemini]
 author = "Gemini"
