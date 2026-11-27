@@ -306,6 +306,16 @@ def lift(cfg: Config, release: Release) -> list[str]:
     return out
 
 
+def engine_down(cfg: Config, task_id: str, reason: str) -> None:
+    """Pause the whole pipeline until the engine's reset: a move agent's engine did not run."""
+    cause = "engine:down"
+    with _lock(cfg):
+        data = _read(cfg)
+        _add(data, ALL, cause, "move agent", until(cfg, reason))
+        _write(cfg, data)
+    state.ops_log(cfg, task_id, "paused", reason, causes=[cause])
+
+
 def _merged(cfg: Config, cid: str) -> bool:
     """Return True for a ``ticket:<id>`` cause whose ticket is merged (its fix landed)."""
     kind, _, ref = cid.partition(":")

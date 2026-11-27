@@ -21,6 +21,7 @@ import re
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from tools.orchestrator import (
@@ -32,6 +33,7 @@ from tools.orchestrator import (
     gates,
     gitops,
     moves,
+    pause,
     reconcile,
     skeleton,
     specstage,
@@ -179,7 +181,29 @@ def _ask(cfg: Config, prompt: str, step: str = "planner") -> str:
             timeout=cfg.engine_timeout_s,
             pass_env=cfg.engines[name].env,
         )
-    return engine.agent_output(res.stdout)[0]
+    text, cost = engine.agent_output(res.stdout)
+    _record_cost(cfg, step, name, cost, engine.agent_models(res.stdout))
+    if res.code != 0 and not cost:
+        # the engine never worked (a usage limit): its text is no answer (B-orchestrator-050);
+        # the whole pipeline pauses until the reset and the move stays open for then
+        last = (res.output.strip().splitlines() or [""])[-1][:300]
+        reason = f"the {step} engine {name} did not run (exit {res.code}): {last}"
+        pause.engine_down(cfg, step, reason)
+        raise EngineDownError(reason)
+    return text
+
+
+class EngineDownError(RuntimeError):
+    """A move agent's engine did not run; the move stays open."""
+
+
+def _record_cost(cfg: Config, step: str, name: str, cost: float | None, models: str) -> None:
+    """Append a move agent's run to ``runs/moves/costs.tsv`` (B-orchestrator-050: unrecorded)."""
+    path = cfg.state_dir / "runs" / "moves" / "costs.tsv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        usd = "" if cost is None else cost
+        fh.write(f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%S}\t{step}\t{name}\t{usd}\t{models}\n")
 
 
 def parse_slices(answer: str, scope: set[str]) -> list[Slice]:

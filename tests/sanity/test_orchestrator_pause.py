@@ -168,3 +168,21 @@ def test_a_ticket_waiting_for_another_restarts_once_that_one_merges(cfg: config.
     assert pause.lift(cfg, released) == []
     st.update("T-2", "merged", reason="done")
     assert pause.lift(cfg, released) == ["T-1"]
+
+
+def test_a_move_agent_that_did_not_run_pauses_and_records_its_cost(
+    cfg: config.Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B-orchestrator-050: a move agent's usage limit was read as its answer; its cost unseen."""
+    from tools.orchestrator import planner  # noqa: PLC0415
+    from tools.orchestrator.executor import Result  # noqa: PLC0415
+
+    class _Ex:
+        def run(self, *_a: object, **_k: object) -> Result:
+            return Result(code=1, stdout=LIMIT, stderr="")
+
+    monkeypatch.setattr(planner, "executor_for", lambda *_a: _Ex())
+    with pytest.raises(planner.EngineDownError):
+        planner._ask(cfg, "a prompt")
+    assert pause.paused(cfg, pause.ALL)["cause"] == "engine:down"
+    assert "\tplanner\t" in (cfg.state_dir / "runs" / "moves" / "costs.tsv").read_text()
