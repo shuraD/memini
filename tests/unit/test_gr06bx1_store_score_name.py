@@ -24,6 +24,8 @@ ENSURE_TEST = ROOT / "tests" / "unit" / "test_graph_schema_ensure.py"
 NAMES_TEST = ROOT / "tests" / "unit" / "test_graph_schema_names.py"
 SECTIONS = ("labels", "relationships", "properties", "statuses")
 NEW_PROPERTIES = ("name", "dirty", "score", "embedding_code", "code_score")
+# roles added later for baseline-03-06/-03-07 (owner 2026-11-27 "approve B"; B-orchestrator-047)
+LATER_PROPERTIES = ("content", "order", "canonical_id", "references", "labels")
 
 
 def _repo_names() -> dict[str, dict[str, str]]:
@@ -354,7 +356,7 @@ def test_names_test_expected_roles_other_sections_unchanged() -> None:
     assert set(roles["labels"]) == OLD_LABELS
     assert set(roles["relationships"]) == OLD_RELATIONSHIPS
     assert set(roles["statuses"]) == OLD_STATUSES
-    assert set(roles["properties"]) == OLD_PROPERTIES | set(NEW_PROPERTIES)
+    assert set(roles["properties"]) == OLD_PROPERTIES | set(NEW_PROPERTIES) | set(LATER_PROPERTIES)
 
 
 # --- the pinned test functions keep every assertion ------------------------------------------

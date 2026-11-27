@@ -68,6 +68,11 @@ EXPECTED_ROLES = {
         "score",
         "embedding_code",
         "code_score",
+        "content",
+        "order",
+        "canonical_id",
+        "references",
+        "labels",
     },
     "statuses": {"active", "superseded", "deleted"},
 }

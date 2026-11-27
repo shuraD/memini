@@ -76,6 +76,11 @@ class GraphProperties:
     embedding_code: str
     score: str
     code_score: str
+    content: str
+    order: str
+    canonical_id: str
+    references: str
+    labels: str
 
 
 @dataclass(frozen=True)
@@ -108,11 +113,13 @@ def _roles[R: (GraphLabels, GraphRelationships, GraphProperties, GraphStatuses)]
 def _names(raw: Mapping[str, Any] | None = None) -> GraphNames:
     """Build :class:`GraphNames` from the ``names`` section (absent: every role names itself)."""
     given: Mapping[str, Any] = raw or {}
+    # each section is read by its field name: a section name may also be a graph name ("labels")
+    lab, rel, prop, stat = (given.get(f.name) for f in fields(GraphNames))
     return GraphNames(
-        labels=_roles(GraphLabels, given.get("labels")),
-        relationships=_roles(GraphRelationships, given.get("relationships")),
-        properties=_roles(GraphProperties, given.get("properties")),
-        statuses=_roles(GraphStatuses, given.get("statuses")),
+        labels=_roles(GraphLabels, lab),
+        relationships=_roles(GraphRelationships, rel),
+        properties=_roles(GraphProperties, prop),
+        statuses=_roles(GraphStatuses, stat),
     )
 
 

@@ -85,6 +85,11 @@ names:
     embedding_code: embedding_code
     score: score
     code_score: code_score
+    content: content
+    order: order
+    canonical_id: canonical_id
+    references: references
+    labels: labels
   statuses:
     active: active
     superseded: superseded

@@ -18,6 +18,8 @@ STORE = ROOT / "src" / "memini" / "infra" / "graph" / "store.py"
 ENSURE_TEST = ROOT / "tests" / "unit" / "test_graph_schema_ensure.py"
 NAMES_TEST = ROOT / "tests" / "unit" / "test_graph_schema_names.py"
 NEW_PROPERTY_ROLES = {"name", "dirty", "score", "embedding_code", "code_score"}
+# roles added later for baseline-03-06/-03-07 (owner 2026-11-27 "approve B"; B-orchestrator-047)
+LATER_PROPERTY_ROLES = {"content", "order", "canonical_id", "references", "labels"}
 OLD_PROPERTY_ROLES = {
     "scope",
     "id",
@@ -239,7 +241,7 @@ def test_names_test_expected_roles_follow_the_file() -> None:
     assert set(expected) == {"labels", "relationships", "properties", "statuses"}
     for section, roles in expected.items():
         assert roles == {str(k) for k in names[section]}, section
-    assert expected["properties"] == OLD_PROPERTY_ROLES | NEW_PROPERTY_ROLES
+    assert expected["properties"] == OLD_PROPERTY_ROLES | NEW_PROPERTY_ROLES | LATER_PROPERTY_ROLES
 
 
 def test_names_test_other_sections_unchanged() -> None:
