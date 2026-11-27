@@ -1303,7 +1303,8 @@ class _Run:
                 if cheats:
                     raise _Stop(REJECTED, "after rebase: " + "; ".join(cheats))
                 squash = self._squash(main_sha, tip, qa_sha, files)
-                cheats = self._cheats(main_sha, squash, sealed, extra=(*files, *LEDGER_FILES))
+                extra = (*files, *LEDGER_FILES, *self._built_file())
+                cheats = self._cheats(main_sha, squash, sealed, extra=extra)
                 if cheats:  # pragma: no cover - the squash holds the checked tree + ledger rows
                     raise _Stop(REJECTED, "squash commit: " + "; ".join(cheats))
                 run = self._gate_run(self.merge_wt, squash, files)
@@ -1407,12 +1408,33 @@ class _Run:
             f"{self.cfg.max_coder_attempts})",
         )
 
+    def _built_file(self) -> tuple[str, ...]:
+        return (self.cfg.skeleton_built_file,) if self.cfg.skeleton_built_file else ()
+
+    def _record_built(self) -> None:
+        """Add the skeleton rows this ticket built to ``skeleton_built_file`` (B-orchestrator-048).
+
+        The skeleton stub tests skip a built row's stub-only checks; a ticket that forgot to
+        list its rows turned main red (baseline-03-20, -03-21, -03-25), so the merge lists them.
+        """
+        rows = split.built(self.cfg, self.task_id)
+        if not rows or not self.cfg.skeleton_built_file:
+            return
+        path = self.merge_wt / self.cfg.skeleton_built_file
+        have = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+        if set(rows) <= set(have):
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(sorted({*have, *rows})) + "\n", encoding="utf-8")
+        gitops.git(self.merge_wt, "add", "--", self.cfg.skeleton_built_file)
+
     def _squash(self, main_sha: str, tip: str, qa_sha: str, files: list[str]) -> str:
         cfg = self.cfg
         # one commit on top of main holding the rebased tree: move HEAD, keep index and tree
         gitops.git(self.merge_wt, "reset", "-q", "--soft", main_sha)
         implemented = [p for p in gitops.changed(self.repo, main_sha, tip) if p not in files]
         cid = self._ledger(qa_sha, files)
+        self._record_built()
         coder_author = cfg.engines[self.engines["coder"]].author
         qa_author = cfg.engines[self.engines["qa"]].author
         message = "\n".join(

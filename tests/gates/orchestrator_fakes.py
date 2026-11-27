@@ -10,6 +10,7 @@ The engine reads its prompt on stdin and records it as ``FAKE_LOG/<role>-<n>.txt
 A plan step may ``write`` files (relative to the working directory), ``commit`` them with
 git, print ``stdout`` and exit with ``exit``. A gate step may ``fail`` (with ``say``), or
 ``move_main`` once: commit a file to the main branch of ``FAKE_REPO`` (a concurrent merge).
+On the main branch's tip (the orchestrator's base check) a gate passes unless ``fail_on_main``.
 """
 
 from __future__ import annotations
@@ -79,6 +80,8 @@ def _gate(name: str) -> int:
     flag = os.environ.get("MEMINI_FLAG_A", "unset")
     step = _plan("FAKE_GATES").get(name, {})
     assert isinstance(step, dict)
+    if _on_main() and not step.get("fail_on_main"):
+        return 0  # the orchestrator's check of the base tree (B-orchestrator-044): unlogged
     probe = ""
     if step.get("must_not_import"):
         found = importlib.util.find_spec(str(step["must_not_import"])) is not None
@@ -104,6 +107,18 @@ def _gate(name: str) -> int:
     if "say" in step:
         print(step["say"])  # noqa: T201 — the fake gate reports on stdout
     return 1 if step.get("fail") or step.get("fail_on_call") == calls else 0
+
+
+def _on_main() -> bool:
+    """Return True when the working tree is the main branch's tip (not a slice's change)."""
+
+    def rev(ref: str) -> str:
+        return subprocess.run(  # noqa: S603 — test fake, fixed git args
+            [GIT, "rev-parse", "-q", "--verify", ref], capture_output=True, text=True, check=False
+        ).stdout.strip()
+
+    head = rev("HEAD")
+    return bool(head) and head == rev("main")
 
 
 if __name__ == "__main__":

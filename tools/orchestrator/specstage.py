@@ -34,6 +34,7 @@ from tools.orchestrator import (
     moves,
     pause,
     spec,
+    split,
     stages,
     state,
 )
@@ -388,6 +389,7 @@ class _Job:
             f"{SPEC_FILE} interface: {h}: the coder may not write this, so the spec may not require it"  # noqa: E501
             for h in self._deny_hits(str(sp.header.get("interface", "")))
         ]
+        problems += split.off_skeleton(self.cfg, item.task_id, str(sp.header.get("interface", "")))
         return problems + spec.check(self.cfg, sp, item.task_id, known_ids(self.cfg))
 
     def _top_caller(self) -> str:

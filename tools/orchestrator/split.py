@@ -39,7 +39,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from tools.orchestrator import (
@@ -1449,6 +1449,69 @@ def part(cfg: Config, task_id: str) -> Part | None:
             planned_calls(rows) if line.functions else {},
         )
     return None
+
+
+def built(cfg: Config, task_id: str) -> tuple[str, ...]:
+    """Return the skeleton rows ``task_id``'s own split line builds, as ``"<file> <name>"``."""
+    for sk, lines in _approved_splits(cfg):
+        line = next((x for x in lines if x.ticket == task_id), None)
+        if line is None:
+            continue
+        by_key = {key(r): r for r in skeleton.read(sk)[0]}
+        return tuple(f"{by_key[k].file} {by_key[k].name}" for k in line.functions if k in by_key)
+    return ()
+
+
+_DEFINED = re.compile(r"\b(?:def\s+([A-Za-z]\w*)\s*\(|class\s+([A-Za-z]\w*))")
+
+
+def off_skeleton(cfg: Config, task_id: str, interface: str) -> list[str]:
+    """Return the names and modules an interface uses that no skeleton row and no file on main has.
+
+    B-orchestrator-049: baseline-01-04, -17-03 and -25-08 asked for names no ticket builds, and
+    the coder could only dispute. A ticket of no split: none.
+    """
+    for sk, lines in _approved_splits(cfg):
+        if not any(x.ticket == task_id for x in lines):
+            continue
+        rows, _ = skeleton.read(sk)
+        names = {n for r in rows for n in r.name.split(".")}
+        files = {r.file for r in rows}
+        out = []
+        for found in _DEFINED.finditer(interface):
+            name = found.group(1) or found.group(2)
+            if name not in names and not enqueue._on_main(cfg, name, path=False):
+                out.append(
+                    f"interface names {name}, which neither the approved skeleton nor main has: "
+                    "use the skeleton's own names, or depend on the ticket that builds it"
+                )
+        out += _unknown_modules(cfg, interface, files)
+        return out
+    return []
+
+
+def _unknown_modules(cfg: Config, text: str, files: set[str]) -> list[str]:
+    """Return a problem per dotted module of the package that is no file on main or in ``files``."""
+    roots = [PurePosixPath(r.rstrip("/")).parent for r in cfg.module_roots]
+    if not roots:
+        return []
+    package = roots[0]  # e.g. src/<package>: the folder that holds the module roots
+    out = []
+    for dotted in sorted(set(re.findall(rf"\b{re.escape(package.name)}(?:\.\w+)+", text))):
+        parts = dotted.split(".")[1:]
+        known = False
+        for n in range(len(parts), 0, -1):
+            base = package.joinpath(*parts[:n])
+            candidates = (f"{base}.py", f"{base}/__init__.py")
+            if any(c in files or enqueue._on_main(cfg, c, path=True) for c in candidates):
+                known = True
+                break
+        if not known:
+            out.append(
+                f"interface names module {dotted}, which neither the approved skeleton nor main "
+                "has: use the skeleton's files, or depend on the ticket that creates it"
+            )
+    return out
 
 
 def card_tickets(cfg: Config) -> dict[str, set[str]]:

@@ -813,6 +813,16 @@ NEW_ROWS = [row for row in ROWS if row[2] == NEW]
 # baseline-01-06 (write_links), baseline-01-02 (maybe_consolidate),
 # baseline-03-14 (parse_python), baseline-17-05 (classify_by_keywords).
 # They stay in NEW_ROWS; only the stub-only checks skip them.
+_BUILT_FILE = Path(__file__).with_name("skeleton_built.txt")
+_BUILT_ROWS = (
+    {
+        (x.split(" ", 1)[0], x.split(" ", 1)[1])
+        for x in _BUILT_FILE.read_text(encoding="utf-8").splitlines()
+        if " " in x
+    }
+    if _BUILT_FILE.is_file()
+    else set()
+)
 IMPLEMENTED = frozenset(
     {
         ("src/memini/infra/runtime.py", "setting"),
@@ -821,6 +831,8 @@ IMPLEMENTED = frozenset(
         ("src/memini/core/ingest/structure.py", "parse_python"),
         ("src/memini/core/query/engine.py", "classify_by_keywords"),
     }
+    # B-orchestrator-048: the merge step lists every row a merged ticket built
+    | (_BUILT_ROWS & {(row[0], row[1]) for row in NEW_ROWS})
 )
 IMPLEMENTED_ROWS = [row for row in NEW_ROWS if (row[0], row[1]) in IMPLEMENTED]
 STUB_ROWS = [row for row in NEW_ROWS if (row[0], row[1]) not in IMPLEMENTED]

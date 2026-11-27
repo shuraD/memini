@@ -58,6 +58,9 @@ test_review = true
 # false: only the tests created for the ticket (its QA tests and hold-out); the existing tests it
 # pins or edits stay sealed and reviewed, and run with the full suite at the end (the batch gate).
 gate_runs_pinned_tests = false
+# The merge step adds the skeleton rows a ticket built ("<file> <name>") to this file in the
+# squash commit; the skeleton stub tests read it (B-orchestrator-048: tickets forgot, main went red).
+skeleton_built_file = "tests/unit/skeleton_built.txt"
 # The squads' card files (<cards_dir>/<squad>/CARD.md, and <cards_dir>/../capabilities/*.md for the
 # old code's evidence): the ready gate reads them (D1).
 cards_dir = "../memini-internal-mvp/squads"

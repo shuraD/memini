@@ -56,6 +56,13 @@ size: <estimated lines and hours>
      of the document. This task is one slice by design: keep the whole document (every row,
      every file, the 150-line rule does not apply) and never leave a file for a later slice.
    - Everything a test checks must be stated in interface or acceptance.
+   - Use the approved skeleton's own names: every function the interface adds or changes is a
+     skeleton row of this task (or a private helper in this task's own paths). Never invent
+     a public name, a module or a file the skeleton does not list (B-orchestrator-049).
+   - When the code needs a function that another ticket builds and that is not on main yet,
+     that ticket goes into depends_on; never assume it exists (B-orchestrator-049).
+   - Never state or test the state of a function another ticket owns (e.g. "still raises
+     NotImplementedError"): tickets run in parallel and it may be built at any time.
    - Every card line the task text names (an id like A14) needs two lines in the acceptance
      list: `- A14: Given ..., Then ...` (the criteria) and `- A14 done: <the observable end
      state that means the card line is finished>`. Name the id in a test name or a comment of
@@ -68,6 +75,7 @@ size: <estimated lines and hours>
 
 2. Write the hidden tests: NEW files named test_*.py (where: see the rules below).
    - They test the observable behaviour of the spec, not an implementation you imagine.
+   - Never assert that a function this task does not build is still a stub.
      Each test states its expectation with an assert.
    - They must fail now (the code does not exist yet) and pass once the spec is implemented.
    - Deterministic: no clock, no randomness without a fixed seed, no skips. No network, with

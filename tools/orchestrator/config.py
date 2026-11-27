@@ -383,6 +383,7 @@ class Config:
     sandbox_neo4j_user: str = ""
     test_review: bool = False
     gate_runs_pinned_tests: bool = True  # False: the gate runs only the ticket's own tests
+    skeleton_built_file: str = ""  # the merge step lists the skeleton rows each ticket built
     # where the per-environment keys an agent must read instead of a literal are listed:
     # (toml file, dotted key) naming the env example files (rules_env.txt shows their keys)
     env_key_source: tuple[str, str] = ("", "")
@@ -1085,6 +1086,7 @@ def load_config(
         sandbox_neo4j_user=str(raw.get("sandbox_neo4j_user", "")),
         test_review=bool(raw.get("test_review", False)),
         gate_runs_pinned_tests=bool(raw.get("gate_runs_pinned_tests", True)),
+        skeleton_built_file=str(raw.get("skeleton_built_file", "")),
         graph_name_paths=_strs(raw, "graph_name_paths"),
         docstring_paths=_strs(raw, "docstring_paths"),
         nonproduction_patterns=nonproduction,

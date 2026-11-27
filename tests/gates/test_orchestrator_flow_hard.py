@@ -425,7 +425,7 @@ def test_a_failing_batch_suite_goes_to_the_planner_and_the_slice_stays_merged(
     env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _plan(env, monkeypatch, coder=_coder({IMPL: GOOD}))
-    _gate_plan(env, monkeypatch, tests={"fail": True})
+    _gate_plan(env, monkeypatch, tests={"fail": True, "fail_on_main": True})
     cfg = _cfg(env, gates=[_gate("tests", ["batch"])])
     cfg.queue.parent.mkdir(parents=True, exist_ok=True)
     cfg.queue.write_text(f"{TASK} spec fake\n")
