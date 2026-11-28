@@ -22,6 +22,9 @@ from memini.infra.graph.schema import load_schema
 from memini.infra.runtime import open_store
 
 _AUTHOR = "cli"
+_INCREMENTAL = "incremental"
+# The ``mem consolidate`` modes and whether each runs the full rebuild.
+_CONSOLIDATE_FULL = {"all": True, _INCREMENTAL: False}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -166,8 +169,23 @@ def _parse_where(items: list[str]) -> dict[str, str]:
 
 
 def mem_consolidate(args: argparse.Namespace) -> int:
-    """Consolidate the hierarchy of the scope named in ``args`` and return the exit code."""
-    raise NotImplementedError
+    """Consolidate the hierarchy of the scope named in ``args`` and return the exit code.
+
+    Reads ``args.scope``, ``args.project`` and ``args.mode`` (a missing attribute is None).
+    Mode "all" runs the full rebuild, "incremental" or None the incremental update. Opens the
+    guarded store through ``runtime.open_store``, runs ``memory.consolidate`` on the resolved
+    scope, prints its report as one sorted JSON line and returns 0. Any other mode (an empty
+    string included) writes one error line naming it and returns 2 without opening a store.
+    """
+    options = _with_defaults(args, scope=None, project=None, mode=None)
+    mode = _INCREMENTAL if options.mode is None else options.mode
+    if mode not in _CONSOLIDATE_FULL:
+        _report_error(f"unknown consolidate mode: {mode!r}")
+        return 2
+    store, scope = runtime.open_store(guard=True, scope=options.scope, project=options.project)
+    report = memory.consolidate(store, scope, full=_CONSOLIDATE_FULL[mode])
+    print(json.dumps(report, sort_keys=True, default=str))  # noqa: T201 — the CLI's result line
+    return 0
 
 
 def mem_search(args: argparse.Namespace) -> int:

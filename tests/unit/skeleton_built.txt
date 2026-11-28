@@ -1,5 +1,6 @@
 src/memini/cli.py code_ingest
 src/memini/cli.py extract
+src/memini/cli.py mem_consolidate
 src/memini/cli.py mem_delete
 src/memini/cli.py mem_update
 src/memini/cli.py qa_validate
