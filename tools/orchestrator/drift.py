@@ -166,7 +166,20 @@ def hold(cfg: Config, ticket_id: str, found: Sequence[str]) -> None:
     state.ops_log(cfg, ticket_id, "drift_hold", "; ".join(found)[:1500])
 
 
-def repair_waiting(cfg: Config, repair: Callable[[str], bool]) -> list[str]:
+def drifting_lines(cfg: Config, ticket_id: str, spec: str) -> int:
+    """Return how many lines the last report of ``spec`` (by hash) finds not kept, -1 unknown."""
+    path = cfg.state_dir / "drift" / f"{ticket_id}.json"
+    report = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    if report.get("spec_sha") != _sha(spec):
+        return -1
+    return sum(1 for r in report.get("lines", []) if r.get("verdict") in NOT_KEPT)
+
+
+def repair_waiting(
+    cfg: Config,
+    repair: Callable[[str], bool],
+    rewrite: Callable[[str], bool] | None = None,
+) -> list[str]:
     """Repair each ticket waiting for its own drift cause once per spec; return the fixed ones.
 
     ``repair(ticket)`` runs the spec stage's repair job and returns True when the new spec and
@@ -184,7 +197,11 @@ def repair_waiting(cfg: Config, repair: Callable[[str], bool]) -> list[str]:
         tried.parent.mkdir(parents=True, exist_ok=True)
         before = tried.read_text(encoding="utf-8") if tried.is_file() else ""
         tried.write_text(before + sha + "\n", encoding="utf-8")
-        ok = repair(tid)
+        many = drifting_lines(cfg, tid, spec_text(cfg, queued.get(tid)))
+        if rewrite is not None and cfg.drift.rewrite_over and many >= cfg.drift.rewrite_over:
+            ok = rewrite(tid)  # too far gone to patch: the spec stage writes it again (free here)
+        else:
+            ok = repair(tid)
         if pause.paused(cfg, pause.ALL) is not None:
             # the engine went down during the repair: it was never tried (B-orchestrator-053)
             tried.write_text(before, encoding="utf-8")

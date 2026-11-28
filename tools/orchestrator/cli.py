@@ -1310,7 +1310,11 @@ def _lift(cfg: config.Config) -> list[str]:
     """Repair drifting specs, lift the pauses a fix or the reset clears; release what it frees."""
     spec_queue = cfg.stages[0].queue.name if cfg.stages else ""
     if cfg.drift.repair and spec_queue and pause.paused(cfg, spec_queue) is None:
-        drift.repair_waiting(cfg, lambda t: specstage.repair(cfg, cfg.stages[0], t))
+        drift.repair_waiting(
+            cfg,
+            lambda t: specstage.repair(cfg, cfg.stages[0], t),
+            lambda t: specstage.rewrite(cfg, cfg.stages[0], t, "drift: too many lines to repair"),
+        )
     return pause.lift(cfg, lambda t, r, stage: _release_any(cfg, t, r, stage) == "released")
 
 

@@ -731,3 +731,34 @@ def repair_dry_run(cfg: Config, stage_spec: StageSpec, task_id: str) -> list[str
     finally:
         if job.wt.exists():
             gitops.git(cfg.repo, "worktree", "remove", "--force", str(job.wt), check=False)
+
+
+def rewrite(cfg: Config, stage_spec: StageSpec, task_id: str, why: str) -> bool:
+    """Set a sealed spec and its hold-out aside and hand the ticket to the spec stage again.
+
+    Nothing is deleted (renamed ``*.superseded-rewrite-<time>``); the code queue's line of the old
+    spec is commented out, the spec stage writes a fresh spec (checked before it is sealed) and
+    hands a new line on. Free: no model call here.
+    """
+    queued = {i.task_id: i for i in stages.read_stage_queue(stage_spec.queue)}
+    if task_id not in queued:
+        return False
+    tag = f"superseded-rewrite-{datetime.now(UTC):%Y%m%dT%H%M%S}"
+    for old in (spec_path(cfg, queued[task_id]), gates.holdout_dir(cfg, task_id)):
+        if old.exists():
+            old.rename(old.with_name(f"{old.name}.{tag}"))
+    stage_queues = {s.queue for s in cfg.stages}
+    for path in reconcile.queue_files(cfg):
+        if path in stage_queues:
+            continue
+        lines = path.read_text(encoding="utf-8").splitlines()
+        if any(x.split(" ", 1)[0] == task_id for x in lines):
+            marked = [
+                f"# SUPERSEDED (spec rewrite) {x}" if x.split(" ", 1)[0] == task_id else x
+                for x in lines
+            ]
+            with state.locked(cfg.state_dir / "locks" / f"queue-{path.name}.lock"):
+                path.write_text("\n".join(marked) + "\n", encoding="utf-8")
+    stages.StageState(cfg, stage_spec.name).set(task_id, stages.RELEASED, why)
+    state.ops_log(cfg, task_id, "spec_rewrite", why, tag=tag)
+    return True

@@ -316,6 +316,9 @@ class Drift:
     before_code: bool = False  # the code stage checks a ticket's spec before any coder runs
     repair: bool = False  # held tickets go to the repair job automatically (paid)
     repair_attempts: int = 1  # agent attempts of one repair
+    rewrite_over: int = (
+        0  # a spec with this many drifting lines or more is written again; 0 = never
+    )
     handoff_pattern: str = ""  # an out_of_scope item matching it hands work away: needs a ticket id
 
 
@@ -948,6 +951,7 @@ def _drift(raw: Mapping[str, Any]) -> Drift:
         before_code=bool(raw.get("before_code", False)),
         repair=bool(raw.get("repair", False)),
         repair_attempts=int(raw.get("repair_attempts", 1)),
+        rewrite_over=int(raw.get("rewrite_over", 0)),
         handoff_pattern=pattern,
     )
 

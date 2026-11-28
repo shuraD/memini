@@ -194,3 +194,21 @@ def test_the_spec_writer_is_told_which_tickets_build_the_rest_of_its_lines(
     text = drift.others_text(SimpleNamespace(), "T-1", ["A72", "A9"])
     assert text == "- A72: T-2 (Units; builds g, h)"
     assert drift.others_text(SimpleNamespace(), "T-1", ["A9"]).startswith("(no other ticket")
+
+
+def test_a_badly_drifted_spec_is_written_again_and_a_small_one_repaired(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Owner 2026-11-28: "why you and not pipeline ?": the pipeline routes each held spec."""
+    cfg = SimpleNamespace(state_dir=tmp_path, stages=(), drift=SimpleNamespace(rewrite_over=6))
+    monkeypatch.setattr(drift.pause, "waiting_for", lambda _c, _k: ["T-big", "T-small"])
+    monkeypatch.setattr(drift.pause, "paused", lambda _c, _s: None)
+    monkeypatch.setattr(drift.pause, "clear", lambda _c, _cause: None)
+    monkeypatch.setattr(drift, "drifting_lines", lambda _c, t, _s: 8 if t == "T-big" else 2)
+    done: list[str] = []
+    drift.repair_waiting(
+        cfg,
+        lambda t: done.append(f"repair {t}") or True,
+        lambda t: done.append(f"rewrite {t}") or True,
+    )
+    assert done == ["rewrite T-big", "repair T-small"]

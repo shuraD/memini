@@ -827,8 +827,13 @@ in_spec = true
 before_code = true
 # owner 2026-11-28: the automatic repair burned $36.80 in 62 calls (50 on opus) and used up the
 # plan's tokens; off until it is cheap and bounded: a held ticket waits, nothing is paid
-repair = false
-repair_attempts = 1
+# owner 2026-11-28: "why you and not pipeline ?": the pipeline repairs a drifting sealed spec by
+# itself (sonnet, every known problem at once, the lint rules, once per spec, under the $5 day
+# cap of [pause.step_day_usd]); a spec with rewrite_over drifting lines or more is set aside and
+# the spec stage writes it again; a failure stops for review, never a second paid try
+repair = true
+repair_attempts = 2
+rewrite_over = 6
 # an out_of_scope item that hands work away must name the ticket id that builds it
 handoff_pattern = '(?i)\b(later|separate|another|follow-?up|future|next|new) (slice|unit|ticket|task|step|pass|work)|\b(left|deferred|postponed)\b'
 
