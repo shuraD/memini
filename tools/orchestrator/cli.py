@@ -1206,6 +1206,25 @@ def _cmd_resume(cfg: config.Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_drift_repair(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Repair the drifting specs of ``args.tickets`` once each (one step, run by hand)."""
+    if not cfg.stages:
+        print("no spec stage")
+        return 2
+    fixed = []
+    for tid in args.tickets:
+        if pause.paused(cfg, pause.ALL) is not None:
+            print("the pipeline is paused (the engine is down): stopped")
+            break
+        ok = specstage.repair(cfg, cfg.stages[0], tid)
+        if ok:
+            pause.clear(cfg, f"{drift.CAUSE}:{tid}")
+            fixed.append(tid)
+        print(f"{tid}: {'repaired' if ok else 'not repaired'}")
+    print(f"repaired {len(fixed)} of {len(args.tickets)}")
+    return 0
+
+
 def _cmd_drift_check(cfg: config.Config, args: argparse.Namespace) -> int:
     if args.send:  # the reports already exist: no new check is paid
         if not args.owner_words:
@@ -1338,6 +1357,8 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     dc.add_argument("tickets", nargs="*", help="only these tickets (default: every unbuilt one)")
     dc.add_argument("--workers", type=int, default=4)
     dc.add_argument("--merged", action="store_true", help="check the merged tickets instead")
+    dr = add("drift-repair", "repair the drifting specs of these tickets once (one step)")
+    dr.add_argument("tickets", nargs="+")
     dc.add_argument(
         "--send", action="store_true", help="send the drifting merged tickets to the planner"
     )
@@ -1522,6 +1543,7 @@ _COMMANDS = {
     "resume": _cmd_resume,
     "wait": _cmd_wait,
     "drift-check": _cmd_drift_check,
+    "drift-repair": _cmd_drift_repair,
     "stage-run": _cmd_stage_run,
     "enqueue": _cmd_enqueue,
     "metrics": _cmd_metrics,

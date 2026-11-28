@@ -146,6 +146,10 @@ class _Job:
         self.calls = 0
 
     # ------------------------------------------------------------------ per stage kind
+    def attempts(self) -> int:
+        """Return the agent attempts of one run (the first and one retry)."""
+        return 2
+
     def writable(self) -> list[str]:
         """Return the paths the agent may write."""
         return [SPEC_FILE, *self.cfg.qa_allow]
@@ -191,12 +195,12 @@ class _Job:
                 raise _Stop(FAILED, f"setup {' '.join(cmd)} failed: {res.output.strip()[-500:]}")
         sources = self._copy_sources()
         failures = "none (first attempt)"
-        for attempt in (1, 2):
+        for attempt in range(1, self.attempts() + 1):
             self._agent(sources, failures)
             problems, result = self._check()
             if not problems:
                 break
-            if attempt == 2:  # noqa: PLR2004 — one retry
+            if attempt == self.attempts():
                 raise _Stop(REJECTED, "; ".join(problems)[:1500])
             failures = "Fix only these problems:\n- " + "\n- ".join(problems)
         self.finish(result)
@@ -539,6 +543,10 @@ class _RepairJob(_Job):
     and hands the new ones on; a refused one leaves everything as it was.
     """
 
+    def attempts(self) -> int:
+        """Return ``[drift] repair_attempts`` (owner 2026-11-28: one attempt, cheap model)."""
+        return max(1, self.cfg.drift.repair_attempts)
+
     def preflight(self) -> None:
         cfg, tid = self.cfg, self.item.task_id
         target = spec_path(cfg, self.item)
@@ -624,6 +632,6 @@ def repair(cfg: Config, stage_spec: StageSpec, task_id: str) -> bool:
     ):
         return True  # nothing drifts (any more): the ticket may go on
     rec = stages.StageState(cfg, stage_spec.name)
-    if rec.status(task_id) == stages.DONE:
+    if rec.status(task_id) in (stages.DONE, REJECTED):  # a refused repair may be asked again
         rec.set(task_id, stages.RELEASED, "drift repair")
     return run(cfg, stage_spec, task_id, _RepairJob) == 0

@@ -828,6 +828,7 @@ before_code = true
 # owner 2026-11-28: the automatic repair burned $36.80 in 62 calls (50 on opus) and used up the
 # plan's tokens; off until it is cheap and bounded: a held ticket waits, nothing is paid
 repair = false
+repair_attempts = 1
 # an out_of_scope item that hands work away must name the ticket id that builds it
 handoff_pattern = '(?i)\b(later|separate|another|follow-?up|future|next|new) (slice|unit|ticket|task|step|pass|work)|\b(left|deferred|postponed)\b'
 
