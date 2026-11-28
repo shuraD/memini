@@ -14,6 +14,7 @@ from pathlib import Path
 from memini.core.archrag import memory
 from memini.core.ingest import structure
 from memini.core.ingest.extract import extract_scope
+from memini.extensions import qa
 from memini.extensions.codegraph import ingest_code_graph
 from memini.infra import runtime
 from memini.infra.graph import store as graph_store
@@ -250,8 +251,23 @@ def qa_trace(args: argparse.Namespace) -> int:
 
 
 def qa_validate(args: argparse.Namespace) -> int:
-    """Validate the QA report named in ``args`` and return the exit code."""
-    raise NotImplementedError
+    """Validate the report (and optional expected-facts file) in ``args``; return the exit code.
+
+    Takes ``args.report`` and ``args.expected`` (a path or None). Returns 2 after printing
+    the missing path when an input does not exist (the validator is not called); otherwise
+    prints each problem from ``qa.validate_report`` on its own line and returns 1 when
+    there is any problem, else 0.
+    """
+    report = Path(args.report)
+    expected = None if args.expected is None else Path(args.expected)
+    for path in (report, expected):
+        if path is not None and not path.exists():
+            print(f"missing: {path}")  # noqa: T201 — the CLI's result line on stdout
+            return 2
+    problems = qa.validate_report(report, expected=expected)
+    for problem in problems:
+        print(problem)  # noqa: T201 — the CLI's result line on stdout
+    return 1 if problems else 0
 
 
 def hooks(args: argparse.Namespace) -> int:

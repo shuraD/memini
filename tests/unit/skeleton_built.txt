@@ -2,6 +2,7 @@ src/memini/cli.py code_ingest
 src/memini/cli.py extract
 src/memini/cli.py mem_delete
 src/memini/cli.py mem_update
+src/memini/cli.py qa_validate
 src/memini/cli.py setup_grammars
 src/memini/core/archrag/memory.py maybe_consolidate
 src/memini/core/ingest/entities.py reembed_scope
