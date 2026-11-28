@@ -149,6 +149,32 @@ def table_cells(row: str) -> list[str]:
     return [c.strip().replace("\\|", "|") for c in _BAR.split(row.strip().strip("|"))]
 
 
+def cite_old_paths(cfg: Config, text: str) -> str:
+    """Return ``text`` with each bare path that exists only in the old code written as a citation.
+
+    The planner kept naming the old code's files bare (``src/query/archrag_query_engine.py``),
+    so the ready gate refused 13 re-cuts for a missing input even after a retry (B-orchestrator-
+    060). The pipeline now writes them as ``(old code: <path>)`` before the gate reads the text;
+    the gate's rule (a ticket may not ask to change a file main lacks) stays as it was.
+    """
+    old = cfg.skeleton.old_code
+    if old is None:
+        return text
+    cited = {m.span() for m in _OLD_CITE.finditer(text)}
+
+    def inside(pos: int) -> bool:
+        return any(a <= pos < b for a, b in cited)
+
+    out, last = [], 0
+    for m in _PATH.finditer(text):
+        p = m.group(0)
+        if inside(m.start()) or _on_main(cfg, p, path=True) or not (old / p).is_file():
+            continue
+        out += [text[last : m.start()], f"(old code: {p})"]
+        last = m.end()
+    return "".join(out) + text[last:]
+
+
 def version_text(cfg: Config, ticket_text: str) -> str:
     """Return the Version text of a ticket's card lines: each line and its cells, no evidence."""
     known = cards(cfg)
@@ -370,7 +396,7 @@ def problems(
     """Return every reason the ready gate refuses ``ticket`` (empty: it is ready)."""
     deny = [p for p in cfg.deny_patterns if p != r"\bpytest\b"]
     found = gates.text_problems(ticket.text, deny)
-    top = part(ticket.text, TOP_CALLER)
+    top = (part(ticket.text, TOP_CALLER).split() or [""])[0]  # "x:y ->" is x:y (B-060)
     if top:  # a module path such as x.app is no host: hosts are looked for outside this value
         rest = re.sub(rf"({TOP_CALLER}:\s*){re.escape(top)}", r"\1", ticket.text, count=1)
         found = [p for p in found if not p.startswith(_HOST)]

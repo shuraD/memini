@@ -541,7 +541,7 @@ def _reissue(
         module=old.module,
         deps=old.deps,
         sources=old.sources.split(",") if old.sources else (),
-        text=text,
+        text=enqueue.cite_old_paths(cfg, text),  # B-060: old files are cited, not inputs
     )
     state.ops_log(
         cfg, task, "reissued", f"D3 change ticket for QA's ready review, move {move['id']}"
@@ -674,6 +674,7 @@ def _queue_fix(
     while f"{task}x{n}" in taken:
         n += 1
     new_id = f"{task}x{n}"
+    text = enqueue.cite_old_paths(cfg, text)  # B-060: old files are cited, not inputs
     _, gate = enqueue.enqueue(cfg, task_id=new_id, module=module, text=text)
     if gate and not refused:
         return _queue_fix(

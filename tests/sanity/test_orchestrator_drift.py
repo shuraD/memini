@@ -157,6 +157,7 @@ def test_a_refused_drift_fix_is_asked_once_more_with_the_refusal(
     cfg = SimpleNamespace(stages=(SimpleNamespace(queue=tmp_path / "q.txt"),), state_dir=tmp_path)
     monkeypatch.setattr(planner.enqueue, "read_tickets", lambda _q: [])
     monkeypatch.setattr(planner.enqueue, "fix_text", lambda *_a, **_k: "fix text")
+    monkeypatch.setattr(planner.enqueue, "cite_old_paths", lambda _c, text: text)
     monkeypatch.setattr(planner.engine, "render", lambda _c, name, **kw: f"{name} {kw}")
     monkeypatch.setattr(planner.state, "State", lambda _c: SimpleNamespace(task_ids=set))
     monkeypatch.setattr(planner.state, "ops_log", lambda *_a, **_k: None)

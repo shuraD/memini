@@ -40,3 +40,23 @@ def test_the_owners_quoted_words_are_a_citation_for_vp_rnd() -> None:
     text = 'T3: owner 2026-11-28: "Correct any host come from env" Proposed: "x"'
     assert __import__("re").search(r'\bowner \d{4}-\d{2}-\d{2}:\s*"[^"]+"', text)
     assert SimpleNamespace  # keeps the import used
+
+
+def test_the_planners_bare_old_code_paths_are_cited_before_the_gate(tmp_path) -> None:
+    """13 re-cuts were refused for naming the old code's files bare; the gate stays strict."""
+    from dataclasses import replace  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+
+    from tools.orchestrator import config  # noqa: PLC0415
+
+    root = Path(__file__).resolve().parents[2]
+    old = tmp_path / "old"
+    (old / "src" / "query").mkdir(parents=True)
+    (old / "src" / "query" / "engine.py").write_text("x = 1\n")
+    cfg = config.load_config(root, overrides={"state_dir": str(tmp_path / "s")}, env={})
+    cfg = replace(cfg, skeleton=replace(cfg.skeleton, old_code=old))
+    text = enqueue.cite_old_paths(cfg, "as src/query/engine.py did; not src/no/fake.py")
+    assert text == "as (old code: src/query/engine.py) did; not src/no/fake.py"
+    ticket = enqueue.Ticket("T", "src/memini/x.py", (), "-", text)
+    found = [p for p in enqueue.inputs_problems(cfg, ticket) if "does not exist" in p]
+    assert found == ["file src/no/fake.py does not exist on main"]  # invented: still refused
