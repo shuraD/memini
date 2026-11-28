@@ -73,3 +73,16 @@ def test_a_hand_release_needs_a_fix_commit_or_the_owners_words(cfg: config.Confi
     assert cli._release_refused(cfg, args(owner_words="release it"), failed) is None
     limit = "the coder engine claude did not run (exit 1): resets 3:30pm (Asia/Jerusalem)"
     assert cli._release_refused(cfg, args(), limit) is None  # the limit passes by itself
+
+
+def test_only_the_allowed_waves_start() -> None:
+    """Owner 2026-11-28: only the first wave runs until the pipeline bugs are fixed."""
+    from tools.orchestrator import schedule  # noqa: PLC0415
+
+    cands = [
+        schedule.Candidate("w1", ("a.py",), (), (1, 3)),
+        schedule.Candidate("w2", ("b.py",), (), (2, 1)),
+        schedule.Candidate("fix", ("c.py",), (), ()),
+    ]
+    assert schedule.pick(cands, merged=(), running={}, free=5, max_wave=1) == ["w1"]
+    assert len(schedule.pick(cands, merged=(), running={}, free=5)) == 3  # 0 = every wave

@@ -845,7 +845,8 @@ def test_runners_start_the_ready_ticket_with_the_lowest_order_label(
         started.append(item.task_id)
         return _Proc(lambda: rec.set(item.task_id, stages.DONE))
 
-    stages.run_stage(cfg, cfg.stages[0].name, workers=1, launch=launch, pause=0.0)
+    every_wave = dataclasses.replace(cfg, pause=dataclasses.replace(cfg.pause, max_wave=0))
+    stages.run_stage(every_wave, cfg.stages[0].name, workers=1, launch=launch, pause=0.0)
     assert started == ["L1", "L2", "L3", "U1", "U2"]
 
 

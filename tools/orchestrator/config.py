@@ -302,6 +302,7 @@ class Pause:
     max_ticket_usd: float = 0.0  # agent dollars per ticket since its last release; 0 = no cap
     max_agent_runs: int = 0  # agent runs per ticket since its last release; 0 = no cap
     max_ticket_usd_total: float = 0.0  # agent dollars per ticket over all its runs; 0 = no cap
+    max_wave: int = 0  # only tickets of the split's waves up to this one start; 0 = every wave
     step_day_usd: Mapping[str, float] = dataclasses.field(
         default_factory=dict
     )  # move step -> $/day
@@ -983,6 +984,7 @@ def _pause(raw: Mapping[str, Any]) -> Pause:
         max_ticket_usd=float(raw.get("max_ticket_usd", 0.0)),
         max_agent_runs=int(raw.get("max_agent_runs", 0)),
         max_ticket_usd_total=float(raw.get("max_ticket_usd_total", 0.0)),
+        max_wave=int(raw.get("max_wave", 0)),
         step_day_usd={str(k): float(v) for k, v in dict(raw.get("step_day_usd", {})).items()},
     )
 

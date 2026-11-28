@@ -250,6 +250,7 @@ def run_stage(
                 merged=met,
                 running=dict.fromkeys(running, ()),
                 free=0 if _paused(cfg, name) else workers - len(running),
+                max_wave=cfg.pause.max_wave,
             ):
                 print(f"{name}/{task_id}: started")
                 running[task_id] = launch(by_id[task_id])

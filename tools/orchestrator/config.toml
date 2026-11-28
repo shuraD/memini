@@ -849,6 +849,9 @@ max_agent_runs = 10
 # restarts the caps above, so a ticket that keeps failing could be rerun for ever; this one counts
 # every run of the ticket and is never restarted (over it: needs_review, the owner decides)
 max_ticket_usd_total = 10.0
+# owner 2026-11-28: "i want ot ru only first wave and the rest will wait till we will fix the
+# pipelines bugs": tickets of later waves (and tickets with no wave label) do not start
+max_wave = 1
 
 [pause.step_day_usd]
 # dollars a day per move step (planner._ask); over it the step stops until the next day and its

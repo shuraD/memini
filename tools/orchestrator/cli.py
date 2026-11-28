@@ -263,7 +263,9 @@ def run_queue_parallel(
         ]
         busy = {t: _entry_paths(by_id[t]) for t in running}
         free = 0 if _paused(cfg) else workers - len(running)
-        for task_id in schedule.pick(cands, merged=merged, running=busy, free=free):
+        for task_id in schedule.pick(
+            cands, merged=merged, running=busy, free=free, max_wave=cfg.pause.max_wave
+        ):
             print(f"{task_id}: started")
             running[task_id] = launch(by_id[task_id])
         if not running and not _upstream_busy(cfg, wait_upstream, started):

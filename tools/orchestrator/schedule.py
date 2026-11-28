@@ -37,6 +37,7 @@ def pick(
     merged: Collection[str],
     running: Mapping[str, Sequence[str]],
     free: int,
+    max_wave: int = 0,
 ) -> list[str]:
     """Return the task ids to start now: of the ready entries, the lowest ``Order:`` label first.
 
@@ -50,6 +51,8 @@ def pick(
     for c in sorted(candidates, key=lambda c: (not c.order, c.order)):
         if len(out) >= free:
             break
+        if max_wave and (not c.order or c.order[0] > max_wave):
+            continue  # owner 2026-11-28: only the first waves run until the pipeline is fixed
         if any(d not in merged for d in c.depends_on):
             continue
         if any(paths_overlap(c.paths, other) for other in taken):
