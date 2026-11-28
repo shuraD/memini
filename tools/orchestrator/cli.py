@@ -1253,6 +1253,9 @@ def _cmd_drift_repair(cfg: config.Config, args: argparse.Namespace) -> int:
     if not cfg.stages:
         print("no spec stage")
         return 2
+    if args.owner_words:  # the owner approved this run past today's step caps (logged)
+        cfg = dataclasses.replace(cfg, pause=dataclasses.replace(cfg.pause, step_day_usd={}))
+        state.ops_log(cfg, "drift", "step_cap_waived", args.owner_words, tickets=args.tickets)
     fixed = []
     for tid in args.tickets:
         down = pause.paused(cfg, pause.ALL)
@@ -1413,6 +1416,7 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     dc.add_argument("--merged", action="store_true", help="check the merged tickets instead")
     dr = add("drift-repair", "repair the drifting specs of these tickets once (one step)")
     dr.add_argument("tickets", nargs="+")
+    dr.add_argument("--owner-words", default="", help="the owner's approval to pass today's caps")
     dc.add_argument(
         "--send", action="store_true", help="send the drifting merged tickets to the planner"
     )
