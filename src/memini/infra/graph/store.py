@@ -28,7 +28,7 @@ import neo4j
 from neo4j_graphrag.indexes import upsert_vectors
 from neo4j_graphrag.retrievers import VectorRetriever
 
-from memini.infra.graph.schema import GraphNames, GraphSchema, load_schema
+from memini.infra.graph.schema import GraphNames, GraphSchema, load_schema, vector_index_name
 
 # Environment variables of the connection settings (spec GR-05); none has a default.
 _ENV_URI, _ENV_USER, _ENV_PASSWORD, _ENV_DATABASE = (
@@ -484,8 +484,63 @@ def search_units(
     index: str | None = None,
     top_k: int = 10,
 ) -> list[dict[str, Any]]:
-    """Find the units of ``scope`` nearest to ``text`` and matching ``where``; return the hits."""
-    raise NotImplementedError
+    """Find the units of ``scope`` nearest to ``text`` and matching ``where``; return the hits.
+
+    With ``text``: embed it, search the vector ``index`` (default: the unit embedding index)
+    for the active units of ``scope`` whose properties equal ``where``, widening the pool
+    until ``top_k`` match; each hit holds the id, the index score and every ``fields`` value
+    (None when absent), best first; [] when embedding fails. Without ``text``: the unranked
+    bulk read of :func:`memini.infra.graph.corpus.read_units` limited to ``top_k``, every
+    embedding property stripped. RuntimeError (text, store not connected); ValueError (text,
+    a ``where`` key or a field that is not a unit property).
+    """
+    # corpus and client (through runtime) import this module: imported at call time, no cycle.
+    from memini.infra.graph import corpus  # noqa: PLC0415
+    from memini.infra.llm import client  # noqa: PLC0415
+
+    names = _names()
+    p, label = names.properties, names.labels.entity
+    if text is None:
+        rows = corpus.read_units(store, scope, label, fields, where=where, limit=top_k)
+        return [{k: v for k, v in row.items() if not k.startswith(p.embedding)} for row in rows]
+    driver, props, _ = store._checked(label)
+    unknown = [k for k in [*(where or {}), *fields] if k not in props]
+    if unknown:
+        raise ValueError(f"not a property of {label}: {unknown}")
+    try:
+        vector = client.embed_texts([text])[0]
+    except Exception:
+        return []
+    params: dict[str, Any] = {
+        "part": scope,
+        "live": names.statuses.active,
+        "match": dict(where or {}),
+    }
+    hits = _cypher_search(
+        driver,
+        index or vector_index_name(label, p.embedding),
+        label,
+        vector,
+        where=(
+            f"n.`{p.scope}` = $part AND n.`{p.status}` = $live "
+            f"AND all(k IN keys($match) WHERE n[k] = $match[k])"
+        ),
+        params=params,
+        top_k=top_k,
+        database=store.database,
+    )
+    records, _, _ = driver.execute_query(
+        f"MATCH (n:`{label}`) WHERE n.`{p.scope}` = $part AND n.`{p.id}` IN $keys "
+        f"RETURN n.`{p.id}` AS key, [f IN $fields | n[f]] AS vals",
+        {"part": scope, "keys": [key for key, _ in hits], "fields": list(fields)},
+        database_=store.database,
+    )
+    values = {str(r["key"]): list(r["vals"]) for r in records}
+    absent: list[Any] = [None] * len(fields)
+    return [
+        {p.id: key, p.score: score, **dict(zip(fields, values.get(key, absent), strict=True))}
+        for key, score in hits
+    ]
 
 
 def census(store: GraphStore, scope: str, *, all_projects: bool = False) -> dict[str, Any]:
