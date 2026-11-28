@@ -6,10 +6,12 @@ Skeleton (SK-3): every handler is a stub; later tasks build the parser and the h
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 
 from memini.core.archrag import memory
 from memini.infra import runtime
+from memini.infra.graph import store as graph_store
 from memini.infra.graph.schema import load_schema
 
 _AUTHOR = "cli"
@@ -75,8 +77,44 @@ def _report_error(message: str) -> None:
 
 
 def mem_delete(args: argparse.Namespace) -> int:
-    """Forget the memory units selected by ``args`` and return the exit code."""
-    raise NotImplementedError
+    """Forget the memory units selected by ``args`` and return the exit code 0.
+
+    Reads ``args.scope``, ``args.project``, ``args.id``, ``args.where`` (``key=value``
+    items), ``args.purge_scope`` and ``args.hard``. Opens the guarded store, forgets by id,
+    by the filters or by a whole-scope purge in the resolved scope, prints the counts
+    ``forget`` returned as one JSON line and closes the store, also when ``forget`` raises.
+    A ``where`` item without ``=`` raises ValueError before any store is opened.
+    """
+    where = None if args.where is None else _parse_where(args.where)
+    store, scope = runtime.open_store(guard=True, scope=args.scope, project=args.project)
+    try:
+        counts = graph_store.forget(
+            store,
+            scope,
+            node_id=args.id,
+            where=where,
+            purge_scope=args.purge_scope,
+            hard=args.hard,
+        )
+    finally:
+        store.close()
+    print(json.dumps(counts))  # noqa: T201 — the CLI's result line on stdout
+    return 0
+
+
+def _parse_where(items: list[str]) -> dict[str, str]:
+    """Split each ``key=value`` item of ``items`` on its first ``=``; return the filter dict.
+
+    Values stay strings and a later duplicate key wins. Raises ValueError for an item
+    without ``=``.
+    """
+    filters: dict[str, str] = {}
+    for item in items:
+        key, sep, value = item.partition("=")
+        if not sep:
+            raise ValueError(f"filter {item!r} is not key=value")
+        filters[key] = value
+    return filters
 
 
 def mem_consolidate(args: argparse.Namespace) -> int:

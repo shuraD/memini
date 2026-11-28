@@ -1,3 +1,4 @@
+src/memini/cli.py mem_delete
 src/memini/cli.py mem_update
 src/memini/core/archrag/memory.py maybe_consolidate
 src/memini/core/ingest/entities.py reembed_scope
