@@ -156,6 +156,7 @@ class _Job:
             dockerexec.build_executor(cfg, cfg.env_allow) if cfg.executor == "docker" else self.host
         )
         self.calls = 0
+        self.free_only = False  # a dry run: no model call at all (the drift findings on file)
 
     # ------------------------------------------------------------------ per stage kind
     def attempts(self) -> int:
@@ -185,6 +186,22 @@ class _Job:
         self._seal(result, spec_path(self.cfg, self.item))
 
     def go(self) -> None:
+        sources = self.prepare()
+        cfg = self.cfg
+        failures = "none (first attempt)"
+        for attempt in range(1, self.attempts() + 1):
+            self._agent(sources, failures)
+            problems, result = self._check()
+            if not problems:
+                break
+            if attempt == self.attempts():
+                raise _Stop(REJECTED, "; ".join(problems)[:1500])
+            failures = "Fix only these problems:\n- " + "\n- ".join(problems)
+        self.finish(result)
+        gitops.git(cfg.repo, "worktree", "remove", "--force", str(self.wt))
+
+    def prepare(self) -> list[str]:
+        """Check the task, make its checkout from main, run the setup, copy the sources."""
         cfg = self.cfg
         self.preflight()
         if self.wt.exists():  # an earlier run's worktree is renamed, never deleted
@@ -208,18 +225,7 @@ class _Job:
             res = self.host.run(cmd, cwd=self.wt, timeout=cfg.gate_timeout_s)
             if res.code != 0:
                 raise _Stop(FAILED, f"setup {' '.join(cmd)} failed: {res.output.strip()[-500:]}")
-        sources = self._copy_sources()
-        failures = "none (first attempt)"
-        for attempt in range(1, self.attempts() + 1):
-            self._agent(sources, failures)
-            problems, result = self._check()
-            if not problems:
-                break
-            if attempt == self.attempts():
-                raise _Stop(REJECTED, "; ".join(problems)[:1500])
-            failures = "Fix only these problems:\n- " + "\n- ".join(problems)
-        self.finish(result)
-        gitops.git(cfg.repo, "worktree", "remove", "--force", str(self.wt))
+        return self._copy_sources()
 
     # ------------------------------------------------------------------ inputs
     def _copy_sources(self) -> list[str]:
@@ -346,7 +352,8 @@ class _Job:
         if cross := spec.cross_import_problems(sources):
             return cross, tests
         found = self._test_problems(tests)
-        if not found and self.cfg.drift.in_spec:  # B-orchestrator-051: last, it is a paid call
+        # B-orchestrator-051: last, it is a paid call (never in a dry run)
+        if not found and self.cfg.drift.in_spec and not self.free_only:
             text = (self.wt / SPEC_FILE).read_text(encoding="utf-8")
             found = drift.gate(self.cfg, self.item.task_id, self.item.title, text)
         return found, tests
@@ -572,7 +579,42 @@ class _RepairJob(_Job):
             p.name: p.read_text(encoding="utf-8")
             for p in sorted(gates.holdout_dir(cfg, tid).glob("test_*.py"))
         }
-        self.findings = drift.gate(cfg, tid, self.item.title, self.old_spec)
+        if self.free_only:  # the last drift report on file, whatever spec it judged
+            path = cfg.state_dir / "drift" / f"{tid}.json"
+            report = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+            self.findings = drift.problems(report) if report.get("lines") else []
+        else:
+            self.findings = drift.gate(cfg, tid, self.item.title, self.old_spec)
+
+    def _write(self, spec_text: str, tests: dict[str, object]) -> None:
+        """Write a spec and the hidden tests (the old ones, ``tests`` over them) into the wt."""
+        (self.wt / SPEC_FILE).write_text(spec_text, encoding="utf-8")
+        folder = self.wt / self.cfg.qa_allow[0]
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, text in {**self.old_tests, **tests}.items():
+            if re.fullmatch(r"test_\w+\.py", str(name)) and isinstance(text, str):
+                (folder / str(name)).write_text(text, encoding="utf-8")
+
+    def known_problems(self) -> list[str]:
+        """Return every problem the free checks find in the OLD spec and tests (no model call).
+
+        B-orchestrator-056: the repair was told only the drift findings, so it fixed them and was
+        then refused for the old spec's other problems (an unnamed hand-off, off-skeleton names)
+        with no attempt left; 0 of 14 repairs passed. The model now gets them all at once.
+        """
+        self._write(self.old_spec, {})
+        problems, _ = self._check()
+        return list(dict.fromkeys([*self.findings, *problems]))
+
+    def _lint(self, files: list[str]) -> str:
+        """Lint only the test files this repair changed: the old ones passed when sealed."""
+        folder = self.cfg.qa_allow[0].rstrip("/")
+        changed = [
+            f for f in files
+            if (self.wt / f).read_text(encoding="utf-8")
+            != self.old_tests.get(f.removeprefix(f"{folder}/"), None)
+        ]  # fmt: skip
+        return super()._lint(changed) if changed else ""
 
     def _agent(self, sources: list[str], failures: str) -> None:
         from tools.orchestrator import planner  # noqa: PLC0415 — planner imports this module
@@ -580,6 +622,8 @@ class _RepairJob(_Job):
         cfg, item = self.cfg, self.item
         if capped := pause.over_cap(cfg, self.run_dir):
             raise _Stop(pause.NEEDS_REVIEW, capped)
+        if not self.calls:  # before the first paid call: every free check of the old spec
+            self.findings = self.known_problems()
         self.calls += 1
         prompt = engine.render(
             cfg,
@@ -604,12 +648,7 @@ class _RepairJob(_Job):
             raise _Stop(REJECTED, "the drift repair gave no spec in its answer")
         given = new.get("tests")
         changed: dict[str, object] = given if isinstance(given, dict) else {}
-        (self.wt / SPEC_FILE).write_text(new["spec"], encoding="utf-8")
-        folder = self.wt / cfg.qa_allow[0]
-        folder.mkdir(parents=True, exist_ok=True)
-        for name, text in {**self.old_tests, **changed}.items():
-            if re.fullmatch(r"test_\w+\.py", str(name)) and isinstance(text, str):
-                (folder / str(name)).write_text(text, encoding="utf-8")
+        self._write(new["spec"], changed)
 
     def finish(self, result: list[str]) -> None:
         cfg, tid = self.cfg, self.item.task_id
@@ -650,3 +689,20 @@ def repair(cfg: Config, stage_spec: StageSpec, task_id: str) -> bool:
     if rec.status(task_id) in (stages.DONE, REJECTED, FAILED):  # a refused repair, asked again
         rec.set(task_id, stages.RELEASED, "drift repair")
     return run(cfg, stage_spec, task_id, _RepairJob) == 0
+
+
+def repair_dry_run(cfg: Config, stage_spec: StageSpec, task_id: str) -> list[str]:
+    """Return what a repair of ``task_id`` would ask the model to fix, with no model call."""
+    queued = {i.task_id: i for i in stages.read_stage_queue(stage_spec.queue)}
+    if task_id not in queued:
+        return [f"{task_id} is not in {stage_spec.queue}"]
+    job = _RepairJob(cfg, stage_spec, queued[task_id])
+    job.free_only = True
+    try:
+        job.prepare()
+        return job.known_problems()
+    except _Stop as stop:
+        return [stop.reason]
+    finally:
+        if job.wt.exists():
+            gitops.git(cfg.repo, "worktree", "remove", "--force", str(job.wt), check=False)

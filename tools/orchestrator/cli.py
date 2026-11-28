@@ -1258,6 +1258,13 @@ def _cmd_drift_repair(cfg: config.Config, args: argparse.Namespace) -> int:
     if args.owner_words:  # the owner approved this run past today's step caps (logged)
         cfg = dataclasses.replace(cfg, pause=dataclasses.replace(cfg.pause, step_day_usd={}))
         state.ops_log(cfg, "drift", "step_cap_waived", args.owner_words, tickets=args.tickets)
+    if args.dry_run:  # what each repair would be asked to fix: free checks only, no model
+        for tid in args.tickets:
+            found = specstage.repair_dry_run(cfg, cfg.stages[0], tid)
+            print(f"== {tid}: {len(found)} problem(s)")
+            for f in found:
+                print(f"   - {' '.join(f.split())[:300]}")
+        return 0
     fixed = []
     for tid in args.tickets:
         down = pause.paused(cfg, pause.ALL)
@@ -1419,6 +1426,7 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     dr = add("drift-repair", "repair the drifting specs of these tickets once (one step)")
     dr.add_argument("tickets", nargs="+")
     dr.add_argument("--owner-words", default="", help="the owner's approval to pass today's caps")
+    dr.add_argument("--dry-run", action="store_true", help="list the problems only, no model call")
     dc.add_argument(
         "--send", action="store_true", help="send the drifting merged tickets to the planner"
     )
