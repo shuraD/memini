@@ -6,14 +6,17 @@ Skeleton (SK-3): every handler is a stub; later tasks build the parser and the h
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import logging
 
 from memini.core.archrag import memory
 from memini.core.ingest import structure
+from memini.core.ingest.extract import extract_scope
 from memini.infra import runtime
 from memini.infra.graph import store as graph_store
 from memini.infra.graph.schema import load_schema
+from memini.infra.runtime import open_store
 
 _AUTHOR = "cli"
 
@@ -29,8 +32,49 @@ def ingest(args: argparse.Namespace) -> int:
 
 
 def extract(args: argparse.Namespace) -> int:
-    """Extract the entities of the scope's artifacts named in ``args``; return the exit code."""
-    raise NotImplementedError
+    """Extract the entities of the scope's artifacts named in ``args``; return the exit code.
+
+    Reads ``args.scope``, ``args.project``, ``args.only``, ``args.limit``, ``args.force``,
+    ``args.stamp_only`` and ``args.relink_only``; a missing attribute takes its default
+    (None, None, no selection, no limit, False, False, False). Opens the guarded store,
+    runs ``extract_scope`` on the resolved scope, prints its report as one sorted JSON line,
+    closes the store (also when ``extract_scope`` raises) and returns 0.
+    """
+    options = _with_defaults(
+        args,
+        scope=None,
+        project=None,
+        only=None,
+        limit=None,
+        force=False,
+        stamp_only=False,
+        relink_only=False,
+    )
+    store, scope = open_store(guard=True, scope=options.scope, project=options.project)
+    try:
+        report = extract_scope(
+            store,
+            scope,
+            only=tuple(options.only or ()),
+            limit=options.limit or 0,
+            force=bool(options.force),
+            stamp_only=bool(options.stamp_only),
+            relink_only=bool(options.relink_only),
+        )
+    finally:
+        store.close()
+    print(json.dumps(report, sort_keys=True, default=str))  # noqa: T201 — the CLI's result line
+    return 0
+
+
+def _with_defaults(args: argparse.Namespace, **defaults: object) -> argparse.Namespace:
+    """Copy ``args`` and fill each attribute of ``defaults`` it lacks; return the copy.
+
+    An attribute already present in ``args`` keeps its value; ``args`` itself is unchanged.
+    """
+    filler = argparse.ArgumentParser(add_help=False)
+    filler.set_defaults(**defaults)
+    return filler.parse_args([], namespace=copy.copy(args))
 
 
 def admin_reembed(args: argparse.Namespace) -> int:

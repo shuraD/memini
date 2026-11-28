@@ -1,3 +1,4 @@
+src/memini/cli.py extract
 src/memini/cli.py mem_delete
 src/memini/cli.py mem_update
 src/memini/cli.py setup_grammars
