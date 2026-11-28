@@ -227,7 +227,8 @@ BY_ID = {r[0]: r for r in ROWS}
 NEW_IDS = [r[0] for r in ROWS if r[0] not in ON_MAIN]
 # the new rows a later ticket has implemented (no longer stubs): baseline-01-08 (S01 setting),
 # baseline-01-06 (CP4 write_links), baseline-01-02 (H6 maybe_consolidate),
-# baseline-03-14 (SP2 parse_python), baseline-17-05 (QE3 classify_by_keywords).
+# baseline-03-14 (SP2 parse_python), baseline-17-05 (QE3 classify_by_keywords),
+# baseline-02-03 (CP7 project_scope).
 # They stay in NEW_IDS; only the stub-only checks skip them.
 # B-orchestrator-048: the merge step lists every row a merged ticket built in skeleton_built.txt
 _BUILT_FILE = Path(__file__).with_name("skeleton_built.txt")
@@ -238,7 +239,7 @@ _BUILT = (
 )
 _BY_ROW = {(r[1], r[2]): r[0] for r in ROWS}
 IMPLEMENTED = frozenset(
-    {"S01", "CP4", "H6", "SP2", "QE3"}
+    {"S01", "CP4", "H6", "SP2", "QE3", "CP7"}
     | {_BY_ROW[k] for k in _BUILT if k in _BY_ROW and _BY_ROW[k] in NEW_IDS}
 )
 STUB_IDS = [i for i in NEW_IDS if i not in IMPLEMENTED]

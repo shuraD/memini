@@ -135,5 +135,27 @@ def project_scope(
     project: str | None = None,
     updated_by: str = "gateway",
 ) -> str:
-    """Resolve the scope of ``project`` (or the given ``scope``), registering it; return it."""
-    raise NotImplementedError
+    """Resolve the scope of ``project`` (or the given ``scope``), registering it; return it.
+
+    The scope is ``scope`` when it is a non-empty string, else ``project``. When ``project``
+    is given, its Project node is merged on (scope, name) and stamped with ``updated_by`` and
+    a database datetime, so a repeat call adds no second node. ValueError, before any
+    database call, when neither ``scope`` nor ``project`` is a non-empty string.
+    """
+    given_scope = scope if scope and scope.strip() else None
+    given_project = project if project and project.strip() else None
+    resolved = given_scope or given_project
+    if resolved is None:
+        raise ValueError("project_scope needs a non-empty scope or project")
+    if given_project is None:
+        return resolved
+    label = load_schema().names.labels.project
+    driver, _, names = store._checked(label)
+    p = names.properties
+    driver.execute_query(
+        f"MERGE (n:`{label}` {{`{p.scope}`: $part, `{p.name}`: $proj}}) "
+        f"SET n.`{p.updated_by}` = $author, n.`{p.updated_at}` = datetime()",
+        {"part": resolved, "proj": given_project, "author": updated_by},
+        database_=store.database,
+    )
+    return resolved

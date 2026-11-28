@@ -830,6 +830,7 @@ IMPLEMENTED = frozenset(
         ("src/memini/core/archrag/memory.py", "maybe_consolidate"),
         ("src/memini/core/ingest/structure.py", "parse_python"),
         ("src/memini/core/query/engine.py", "classify_by_keywords"),
+        ("src/memini/infra/graph/corpus.py", "project_scope"),
     }
     # B-orchestrator-048: the merge step lists every row a merged ticket built
     | (_BUILT_ROWS & {(row[0], row[1]) for row in NEW_ROWS})
