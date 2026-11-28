@@ -10,6 +10,7 @@ import json
 import logging
 
 from memini.core.archrag import memory
+from memini.core.ingest import structure
 from memini.infra import runtime
 from memini.infra.graph import store as graph_store
 from memini.infra.graph.schema import load_schema
@@ -153,8 +154,25 @@ def code_validate(args: argparse.Namespace) -> int:
 
 
 def setup_grammars(args: argparse.Namespace) -> int:
-    """Fetch or check the parser grammars listed in ``args`` and return the exit code."""
-    raise NotImplementedError
+    """Fetch or check the parser grammars listed in ``args`` and return the exit code.
+
+    Reads ``args.languages`` (None or missing means none named) and ``args.check``
+    (missing means False), hands them once to ``structure.prefetch_grammars`` and prints
+    its status as one sorted-key JSON line. Returns 1 when fetching raises OSError (after
+    one ``error`` line on stdout) or, in check mode, when any status value is "missing";
+    else 0.
+    """
+    languages = tuple(getattr(args, "languages", None) or ())
+    check = bool(getattr(args, "check", False))
+    try:
+        status = structure.prefetch_grammars(languages, check=check)
+    except OSError as error:
+        print(f"error: {error}")  # noqa: T201 — the CLI's result line on stdout
+        return 1
+    print(json.dumps(status, sort_keys=True))  # noqa: T201 — the CLI's result line on stdout
+    if check and any(value == "missing" for value in status.values()):
+        return 1
+    return 0
 
 
 def bench(args: argparse.Namespace) -> int:
