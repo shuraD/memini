@@ -222,8 +222,29 @@ def code_ingest(args: argparse.Namespace) -> int:
 
 
 def code_backfill(args: argparse.Namespace) -> int:
-    """Backfill a scope's code graph from the file named in ``args`` and return the exit code."""
-    raise NotImplementedError
+    """Backfill a scope's code graph from the file named in ``args``; return the exit code 0 or 2.
+
+    Reads ``args.graph_json``, ``args.scope``, ``args.project`` and ``args.guards``; a missing
+    scope, project or guards attribute takes its default (None, None, False). When the graph
+    file does not exist, writes one error line naming it to stderr and returns 2 without
+    opening a store. Otherwise opens the guarded store, hands the file to
+    ``codegraph.backfill_code_graph`` for the resolved scope, closes the store (also when the
+    backfill raises), prints the counts as one sorted JSON line and returns 0.
+    """
+    graph_json = Path(args.graph_json)
+    if not graph_json.is_file():
+        _report_error(f"missing graph JSON file: {graph_json}")
+        return 2
+    options = _with_defaults(args, scope=None, project=None, guards=False)
+    store, scope = open_store(guard=True, scope=options.scope, project=options.project)
+    try:
+        counts = codegraph.backfill_code_graph(
+            store, scope, graph_json, guards=bool(options.guards)
+        )
+    finally:
+        store.close()
+    print(json.dumps(counts, sort_keys=True))  # noqa: T201 — the CLI's result line
+    return 0
 
 
 def code_ask(args: argparse.Namespace) -> int:
