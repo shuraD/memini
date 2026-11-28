@@ -236,6 +236,35 @@ def env_keys(cfg: Config) -> list[str]:
     return list(keys)
 
 
+def _lint_rule(cfg: Config) -> list[str]:
+    """Return the repo's own lint settings for test writers (B-orchestrator-058).
+
+    Writers were told only "keep them lint-clean": 18 lint refusals in 14 tickets, most a line
+    over the limit in a comment, docstring or string, or a helper with too many positional
+    arguments, which no autofix repairs. The numbers come from ``pyproject.toml``.
+    """
+    path = cfg.repo / "pyproject.toml"
+    try:
+        ruff = tomllib.loads(path.read_text(encoding="utf-8")).get("tool", {}).get("ruff", {})
+    except (OSError, tomllib.TOMLDecodeError):
+        return []
+    lint = ruff.get("lint", {})
+    width = ruff.get("line-length", 88)
+    args = lint.get("pylint", {}).get("max-positional-args", 5)
+    ignored: list[str] = next(
+        (v for k, v in lint.get("per-file-ignores", {}).items() if k.startswith("tests")), []
+    )
+    return [
+        f"- lint: every line at most {width} characters, comments, docstrings and string "
+        "literals included (split a long string into implicitly joined parts, wrap a long "
+        "docstring); the formatter shortens code only",
+        f"- lint: a function takes at most {args} positional parameters; put the rest after "
+        "a bare * (keyword-only) or pass one small dataclass",
+        f"- lint rule sets: {', '.join(lint.get('select', []))}; tests may ignore "
+        f"{', '.join(ignored) or 'none'}; no unused noqa comments",
+    ]
+
+
 def _no_hardcoding_rule(cfg: Config) -> list[str]:
     """Return the no-hard-coding gate's own rule, from its config (B-orchestrator-054).
 
@@ -295,6 +324,7 @@ def rules_text(cfg: Config, top_caller: str = "") -> str:
             "a name of config/graph_schema.yaml; use the typed names",
             *_no_hardcoding_rule(cfg),
             "Tests (QA; hidden and visible, refused before sealing):",
+            *_lint_rule(cfg),
             f"- denied regexes: {join(test_deny(cfg), '  ')}",
             f"- new test_*.py files only, under: {join(cfg.qa_allow)}",
             f"- existing tests under {join(cfg.old_test_paths)} may be edited by the coder when "

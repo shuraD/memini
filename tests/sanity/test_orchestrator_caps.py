@@ -86,3 +86,26 @@ def test_only_the_allowed_waves_start() -> None:
     ]
     assert schedule.pick(cands, merged=(), running={}, free=5, max_wave=1) == ["w1"]
     assert len(schedule.pick(cands, merged=(), running={}, free=5)) == 3  # 0 = every wave
+
+
+def test_a_state_file_is_never_seen_empty_while_it_is_written(tmp_path: Path) -> None:
+    """B-orchestrator-057: runners crashed reading a JSON file written in place."""
+    from tools.orchestrator import state  # noqa: PLC0415
+
+    path = tmp_path / "pause.json"
+    state.write_atomic(path, '{"a": 1}')
+    state.write_atomic(path, '{"a": 2}')
+    assert path.read_text() == '{"a": 2}'
+    assert not list(tmp_path.glob(".*.tmp"))  # the temporary file was renamed into place
+
+
+def test_a_spec_that_needs_a_module_the_coder_may_not_import_is_refused(
+    cfg: config.Config,
+) -> None:
+    """B-orchestrator-057: the coder of baseline-03-17 could not import xml.parsers.expat."""
+    from tools.orchestrator import specstage  # noqa: PLC0415
+
+    job = object.__new__(specstage._Job)
+    job.cfg = cfg
+    found = job._import_problems("p = xml.parsers.expat.ParserCreate(); from json import loads")
+    assert len(found) == 1 and "xml.parsers.expat" in found[0]

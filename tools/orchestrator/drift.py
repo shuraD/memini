@@ -269,7 +269,7 @@ def _sha(text: str) -> str:
 
 def _save(path: Path, report: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
+    state.write_atomic(path, json.dumps(report, indent=1) + "\n")
 
 
 def _summary(reports: Sequence[dict[str, Any]]) -> str:

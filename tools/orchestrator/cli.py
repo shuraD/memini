@@ -1281,6 +1281,9 @@ def _cmd_drift_repair(cfg: config.Config, args: argparse.Namespace) -> int:
 
 
 def _cmd_drift_check(cfg: config.Config, args: argparse.Namespace) -> int:
+    if args.owner_words_cap:  # the owner approved this check past today's step caps (logged)
+        cfg = dataclasses.replace(cfg, pause=dataclasses.replace(cfg.pause, step_day_usd={}))
+        state.ops_log(cfg, "drift", "step_cap_waived", args.owner_words_cap, tickets=args.tickets)
     if args.send:  # the reports already exist: no new check is paid
         if not args.owner_words:
             print("drift-check --send needs --owner-words")
@@ -1423,6 +1426,8 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     dc.add_argument("tickets", nargs="*", help="only these tickets (default: every unbuilt one)")
     dc.add_argument("--workers", type=int, default=4)
     dc.add_argument("--merged", action="store_true", help="check the merged tickets instead")
+    dc.add_argument("--cap-owner-words", dest="owner_words_cap", default="",
+                    help="the owner's approval to pass today's step caps")  # fmt: skip
     dr = add("drift-repair", "repair the drifting specs of these tickets once (one step)")
     dr.add_argument("tickets", nargs="+")
     dr.add_argument("--owner-words", default="", help="the owner's approval to pass today's caps")

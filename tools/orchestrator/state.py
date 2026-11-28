@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import json
+import os
 import shlex
 import threading
 import time
@@ -24,6 +25,17 @@ from tools.orchestrator.config import Config
 ACTIVE = "active"
 DONE_STATUSES = frozenset({"merged"})
 WITHDRAWN = "withdrawn"  # closed for good: nothing runs, re-runs or counts it as a blocker
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Write ``text`` to ``path`` through a temporary file and a rename (B-orchestrator-057).
+
+    A reader in another process sees the old file or the new one, never an empty or half one:
+    runners crashed with "Expecting value: line 1 column 1" on files written in place.
+    """
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
 
 
 class BusyError(RuntimeError):
@@ -121,9 +133,7 @@ class State:
         return data
 
     def _write(self, data: dict[str, Any]) -> None:
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=2, sort_keys=True), encoding="utf-8")
-        tmp.replace(self.path)
+        write_atomic(self.path, json.dumps(data, indent=2, sort_keys=True))
 
     def task(self, task_id: str) -> dict[str, Any] | None:
         """Return the record of ``task_id``, or None."""

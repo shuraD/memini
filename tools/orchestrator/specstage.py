@@ -23,6 +23,7 @@ import json
 import re
 import shlex
 import shutil
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -426,7 +427,31 @@ class _Job:
         interface = str(sp.header.get("interface", ""))
         problems += split.off_skeleton(self.cfg, item.task_id, interface, sp.paths)
         problems += self._handoff_problems(sp.header.get("out_of_scope"))
+        problems += self._import_problems(interface)
         return problems + spec.check(self.cfg, sp, item.task_id, known_ids(self.cfg))
+
+    def _import_problems(self, interface: str) -> list[str]:
+        """Return a problem per standard-library module the interface needs and may not import.
+
+        A spec that needs a module outside ``import_allow`` cannot be built: the coder disputed
+        it (B-orchestrator-057, baseline-03-17 and xml.parsers.expat).
+        """
+        allow, never = self.cfg.import_allow, self.cfg.import_never
+        found = set(re.findall(r"\b(?:import|from)\s+([a-z_][\w.]*)", interface))
+        found |= {m for m in re.findall(r"\b([a-z_]+(?:\.[a-z_]+)+)\.", interface)
+                  if m.split(".")[0] in sys.stdlib_module_names}  # fmt: skip
+        out = []
+        for mod in sorted(found):
+            if mod.split(".")[0] not in sys.stdlib_module_names:
+                continue
+            ok = any(mod == a or mod.startswith(f"{a}.") for a in allow)
+            if not ok or any(mod == n or mod.startswith(f"{n}.") for n in never):
+                out.append(
+                    f"interface needs module {mod}, which the coder may not import (allowed: "
+                    f"{', '.join(allow)}): use an allowed module, or name the module in a "
+                    "FOLLOW-UP line for DevOps instead of requiring it"
+                )
+        return out
 
     def _handoff_problems(self, out_of_scope: object) -> list[str]:
         """Return a problem per out_of_scope item that hands work away to no named ticket.

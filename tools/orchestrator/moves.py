@@ -59,7 +59,7 @@ def set_mode(cfg: Config, role: str, new: str) -> None:
         modes = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
         old = modes.get(role, AUTONOMOUS)
         modes[role] = new
-        path.write_text(json.dumps(modes), encoding="utf-8")
+        state.write_atomic(path, json.dumps(modes))
     state.ops_log(cfg, role, "mode", f"{old} -> {new}", role=role, mode=new)
 
 

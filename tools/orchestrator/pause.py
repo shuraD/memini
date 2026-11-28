@@ -60,7 +60,7 @@ def _read(cfg: Config) -> dict[str, Any]:
 
 def _write(cfg: Config, data: dict[str, Any]) -> None:
     cfg.state_dir.mkdir(parents=True, exist_ok=True)
-    _path(cfg).write_text(json.dumps(data, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    state.write_atomic(_path(cfg), json.dumps(data, indent=1, sort_keys=True) + "\n")
 
 
 def _lock(cfg: Config) -> Any:
