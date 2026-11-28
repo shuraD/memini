@@ -1,4 +1,5 @@
 src/memini/core/archrag/memory.py maybe_consolidate
+src/memini/core/ingest/entities.py reembed_scope
 src/memini/core/ingest/structure.py parse_python
 src/memini/core/query/engine.py classify_by_keywords
 src/memini/extensions/registry.py guard_commit

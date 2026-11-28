@@ -9,7 +9,16 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from memini.core.archrag.links import Relation
-from memini.infra.graph.store import GraphStore
+from memini.infra.graph.corpus import read_units
+from memini.infra.graph.schema import load_schema
+from memini.infra.graph.store import GraphStore, get_driver, write_vectors
+from memini.infra.llm.client import embed_texts
+
+EMBED_BATCH = 128
+"""How many attribute texts one embedding call receives during a re-embed (card T98)."""
+
+ARTIFACT_LABELS = "artifact_labels"
+"""The read_units field holding the labels of the artifact that owns an entity."""
 
 
 def validate_entities(
@@ -44,5 +53,22 @@ def embed_entities(
 
 
 def reembed_scope(store: GraphStore, scope: str) -> int:
-    """Re-embed every entity of ``scope`` and return how many were embedded."""
-    raise NotImplementedError
+    """Re-embed every entity of ``scope`` in the connected ``store``; return how many were written.
+
+    Each entity's attribute text is composed from the entity row and the labels of the
+    artifact that owns it, embedded in batches of :data:`EMBED_BATCH`, and written as the
+    entity's main embedding property; nothing else on the node changes.
+    """
+    names = load_schema().names
+    label = names.labels.entity
+    p = names.properties
+    fields = [p.id, p.name, p.type, p.summary, ARTIFACT_LABELS]
+    rows = read_units(store, scope, label, fields)
+    if not rows:
+        return 0
+    texts = [attribute_text(row, list(row.get(ARTIFACT_LABELS) or [])) for row in rows]
+    vectors: list[list[float]] = []
+    for start in range(0, len(texts), EMBED_BATCH):
+        vectors.extend(embed_texts(texts[start : start + EMBED_BATCH]))
+    by_id = {str(row[p.id]): vector for row, vector in zip(rows, vectors, strict=True)}
+    return write_vectors(get_driver(), label, p.embedding, scope, by_id, database=store.database)
