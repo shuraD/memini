@@ -673,6 +673,7 @@ verify = "claude-opus-5-5"     # judges every card requirement against the code 
 audit = "claude-opus-5-5"      # finds cheating in the whole diff (unsure: strong model)
 review = "claude-sonnet-5-5"   # approves or rejects one test diff with a short reason
 drift = "claude-opus-5-5"      # compares each unbuilt ticket and spec with its capability lines
+drift_repair = "claude-sonnet-5-5"  # edits only the drifting lines; the drift gate (opus) and every spec check judge it
 
 [engines.gemini]
 author = "Gemini"
