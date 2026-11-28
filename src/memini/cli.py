@@ -9,10 +9,12 @@ import argparse
 import copy
 import json
 import logging
+from pathlib import Path
 
 from memini.core.archrag import memory
 from memini.core.ingest import structure
 from memini.core.ingest.extract import extract_scope
+from memini.extensions.codegraph import ingest_code_graph
 from memini.infra import runtime
 from memini.infra.graph import store as graph_store
 from memini.infra.graph.schema import load_schema
@@ -178,8 +180,26 @@ def ask(args: argparse.Namespace) -> int:
 
 
 def code_ingest(args: argparse.Namespace) -> int:
-    """Ingest the code graph file named in ``args`` into a scope and return the exit code."""
-    raise NotImplementedError
+    """Ingest the code graph file named in ``args`` into a scope and return the exit code 0.
+
+    Reads ``args.graph_json``, ``args.scope``, ``args.project``, ``args.joern_dir`` and
+    ``args.judge``. Opens the guarded store, hands the graph file (and the optional second
+    export directory) to ``ingest_code_graph`` for the resolved scope, closes the store
+    (also when the ingest raises) and prints the ingest report as one JSON line.
+    """
+    store, scope = open_store(guard=True, scope=args.scope, project=args.project)
+    try:
+        report = ingest_code_graph(
+            store,
+            scope,
+            Path(args.graph_json),
+            joern_dir=None if args.joern_dir is None else Path(args.joern_dir),
+            judge=bool(args.judge),
+        )
+    finally:
+        store.close()
+    print(json.dumps(report, sort_keys=True, default=str))  # noqa: T201 — the CLI's result line
+    return 0
 
 
 def code_backfill(args: argparse.Namespace) -> int:
