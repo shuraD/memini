@@ -75,7 +75,9 @@ ROWS_TEXT: dict[str, list[tuple[str, str, str]]] = {
             "memini_vector_search",
             NEW,
             "def memini_vector_search(query_text: str, scope: str | None = None, "
-            "where: dict[str, Any] | None = None, top_k: int = 10) -> list[dict[str, Any]]",
+            "where: dict[str, Any] | None = None, top_k: int = 10, structural: bool = False, "
+            "domain: str | None = None, memory_type: str | None = None) "
+            "-> list[dict[str, Any]]",
         ),
         (
             "memini_list_units",

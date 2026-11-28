@@ -57,7 +57,7 @@ M02 src/memini/mcp_server.py memini_ask def memini_ask(question: str, scope: str
 M03 src/memini/mcp_server.py memini_delete def memini_delete(unit_id: str | None = None, where: dict[str, Any] | None = None, purge_scope: bool = False, hard: bool = False, scope: str | None = None) -> dict[str, int]
 M04 src/memini/mcp_server.py memini_stats def memini_stats(scope: str | None = None) -> dict[str, Any]
 M05 src/memini/mcp_server.py memini_get_artifact def memini_get_artifact(artifact_id: str, scope: str | None = None) -> dict[str, Any]
-M06 src/memini/mcp_server.py memini_vector_search def memini_vector_search(query_text: str, scope: str | None = None, where: dict[str, Any] | None = None, top_k: int = 10) -> list[dict[str, Any]]
+M06 src/memini/mcp_server.py memini_vector_search def memini_vector_search(query_text: str, scope: str | None = None, where: dict[str, Any] | None = None, top_k: int = 10, structural: bool = False, domain: str | None = None, memory_type: str | None = None) -> list[dict[str, Any]]
 M07 src/memini/mcp_server.py memini_list_units def memini_list_units(scope: str | None = None, where: dict[str, Any] | None = None, fields: list[str] | None = None, limit: int = 1000) -> list[dict[str, Any]]
 FL1 src/memini/infra/flags.py document_authority def document_authority() -> bool
 FL2 src/memini/infra/flags.py ingestion def ingestion() -> bool

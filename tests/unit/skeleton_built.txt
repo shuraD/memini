@@ -5,6 +5,7 @@ src/memini/core/ingest/entities.py reembed_scope
 src/memini/core/ingest/structure.py parse_python
 src/memini/core/query/engine.py classify_by_keywords
 src/memini/extensions/registry.py guard_commit
+src/memini/mcp_server.py memini_vector_search
 src/memini/infra/graph/corpus.py project_scope
 src/memini/infra/graph/corpus.py write_links
 src/memini/infra/llm/json_reply.py aask_json
