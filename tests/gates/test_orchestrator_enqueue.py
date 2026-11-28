@@ -122,6 +122,19 @@ def test_named_inputs_that_exist_pass(cfg: config.Config) -> None:
     assert enqueue.problems(cfg, _t(text + PARTS + TOP)) == []
 
 
+def test_a_name_the_tickets_version_line_requires_is_not_refused(cfg: config.Config) -> None:
+    """Rule (owner 2026-11-28, one source of truth): the Version may name what main lacks yet;
+    a name only the old code shows is still refused (B-orchestrator-051)."""
+    caps = cfg.cards_dir.parent / "capabilities" / "archrag.md"
+    head = CAPS.splitlines(keepends=True)[0] + CAPS.splitlines(keepends=True)[1]
+    row = "| 1 | baseline | x | c | reads `config/prompts/new.txt`, env MEMINI_NEW_SETTING |"
+    caps.write_text(head + row + " `config/old.yaml` | W |\n")
+    ok = "A1 reads config/prompts/new.txt and MEMINI_NEW_SETTING."
+    assert enqueue.problems(cfg, _t(ok + PARTS + TOP)) == []
+    old = enqueue.problems(cfg, _t("A1 reads config/old.yaml." + PARTS + TOP))
+    assert any("file config/old.yaml does not exist on main" in p for p in old)
+
+
 def test_needs_without_a_role_are_refused_and_go_to_devops(cfg: config.Config) -> None:
     ticket, found = enqueue.enqueue(
         cfg,

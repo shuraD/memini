@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import re
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -614,13 +614,27 @@ def _queue_fix(
     first: str,
     context_head: str,
     ask: Callable[[str], str] | None,
+    refused: Sequence[str] = (),
 ) -> str:
-    """Ask for a fix of a merged ticket and queue it as ``<task>x<n>`` for the ready review."""
+    """Ask for a fix of a merged ticket and queue it as ``<task>x<n>`` for the ready review.
+
+    A fix the ready gate refuses is asked once more with the refusal (B-orchestrator-046, now
+    for fix tickets too: five drift fixes were dead ends on their first refusal).
+    """
     task = move["task"]
     queue = cfg.stages[0].queue
     slice_ticket = next((t for t in enqueue.read_tickets(queue) if t.id == task), None)
     prompt = engine.render(
-        cfg, "planner_fix", ticket=ticket, reason=move["text"], owner_words=words
+        cfg,
+        "planner_fix",
+        ticket=ticket,
+        reason=move["text"]
+        + (
+            "\n" + engine.render(cfg, "planner_fix_refused", refused="; ".join(refused))
+            if refused
+            else ""
+        ),
+        owner_words=words,
     )
     try:
         fix = json.loads(
@@ -646,8 +660,13 @@ def _queue_fix(
     while f"{task}x{n}" in taken:
         n += 1
     new_id = f"{task}x{n}"
-    _, refused = enqueue.enqueue(cfg, task_id=new_id, module=module, text=text)
-    if refused:
-        return "refused by the ready gate: " + "; ".join(refused)
+    _, gate = enqueue.enqueue(cfg, task_id=new_id, module=module, text=text)
+    if gate and not refused:
+        return _queue_fix(
+            cfg, move, module, words, ticket=ticket, first=first,
+            context_head=context_head, ask=ask, refused=gate,
+        )  # fmt: skip
+    if gate:
+        return "refused by the ready gate: " + "; ".join(gate)
     state.ops_log(cfg, new_id, move["kind"], f"fix ticket for {task}, move {move['id']}")
     return f"{new_id}: fix ticket queued for QA's ready review"

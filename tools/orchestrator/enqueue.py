@@ -141,6 +141,13 @@ def card_text(cfg: Config, ticket_text: str, *, details: bool = True) -> tuple[l
     return ids, "\n".join(lines)
 
 
+def version_text(cfg: Config, ticket_text: str) -> str:
+    """Return the Version text of a ticket's card lines: each line and its cells, no evidence."""
+    known = cards(cfg)
+    ids = [i for i in card_ids(ticket_text, known) if i in known]
+    return "\n".join(" ".join([known[i].text, *capability_row(cfg, i).values()]) for i in ids)
+
+
 def capability_row(cfg: Config, card_id: str) -> dict[str, str]:
     """Return the card's Version row as {column header: cell}, without its id, text and evidence.
 
@@ -280,11 +287,14 @@ def inputs_problems(cfg: Config, ticket: Ticket) -> list[str]:
     """Return the named inputs that do not exist on ``main`` (D4)."""
     out: list[str] = []
     text = _OLD_CITE.sub(" ", ticket.text)
+    # a name the ticket's own Version lines require is not invented (owner 2026-11-28: "one
+    # source of true"); a name only the old code shows is still refused
+    version = version_text(cfg, ticket.text)
     for p in dict.fromkeys(_PATH.findall(text)):
-        if p != ticket.module and not _on_main(cfg, p, path=True):
+        if p != ticket.module and p not in version and not _on_main(cfg, p, path=True):
             out.append(f"file {p} does not exist on main")
     for v in dict.fromkeys(_ENV.findall(text)):
-        if not _on_main(cfg, v, path=False):
+        if v not in version and not _on_main(cfg, v, path=False):
             out.append(f"environment variable {v} does not exist on main")
     for t in dict.fromkeys(_TICK.findall(text)):
         if t.startswith("names."):

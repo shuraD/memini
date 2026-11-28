@@ -147,3 +147,28 @@ def test_out_of_scope_may_hand_work_away_only_to_a_named_ticket(
     found = job._handoff_problems(out_of_scope)
     assert len(found) == 2
     assert "parent-child" in found[0] and "later unit" in found[1]
+
+
+def test_a_refused_drift_fix_is_asked_once_more_with_the_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tools.orchestrator import planner  # noqa: PLC0415
+
+    cfg = SimpleNamespace(stages=(SimpleNamespace(queue=tmp_path / "q.txt"),), state_dir=tmp_path)
+    monkeypatch.setattr(planner.enqueue, "read_tickets", lambda _q: [])
+    monkeypatch.setattr(planner.enqueue, "fix_text", lambda *_a, **_k: "fix text")
+    monkeypatch.setattr(planner.engine, "render", lambda _c, name, **kw: f"{name} {kw}")
+    monkeypatch.setattr(planner.state, "State", lambda _c: SimpleNamespace(task_ids=set))
+    monkeypatch.setattr(planner.state, "ops_log", lambda *_a, **_k: None)
+    gate = iter([["deny word subprocess"], []])
+    monkeypatch.setattr(planner.enqueue, "enqueue", lambda *_a, **_k: (None, next(gate)))
+    prompts: list[str] = []
+
+    def ask(prompt: str) -> str:
+        prompts.append(prompt)
+        return json.dumps({"change": "c", "context": "x", "acceptance": [], "done": "d"})
+
+    move = {"id": "MV-1", "task": "T-1", "kind": "drift_fix", "text": "A1 dropped",
+            "payload": {"owner_words": "w", "module": "src/m.py", "cards": ["A1"]}}  # fmt: skip
+    assert planner.drift_fix(cfg, move, ask) == "T-1x1: fix ticket queued for QA's ready review"
+    assert len(prompts) == 2 and "deny word subprocess" in prompts[1]
