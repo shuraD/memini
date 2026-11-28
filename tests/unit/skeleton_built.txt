@@ -11,3 +11,5 @@ src/memini/infra/llm/providers.py Gemini.generate
 src/memini/infra/llm/providers.py Ollama.generate
 src/memini/infra/llm/providers.py OpenAICompatible.generate
 src/memini/infra/runtime.py setting
+src/memini/infra/telemetry.py recording
+src/memini/infra/telemetry.py span
