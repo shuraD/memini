@@ -845,6 +845,17 @@ margin_minutes = 2
 wait_minutes = 30
 max_ticket_usd = 5.0
 max_agent_runs = 10
+# owner 2026-11-28: "agent reru non stop and fail again and agai ... add the protection": a release
+# restarts the caps above, so a ticket that keeps failing could be rerun for ever; this one counts
+# every run of the ticket and is never restarted (over it: needs_review, the owner decides)
+max_ticket_usd_total = 10.0
+
+[pause.step_day_usd]
+# dollars a day per move step (planner._ask); over it the step stops until the next day and its
+# item stays open. "default" covers every step not listed (B-orchestrator-055)
+default = 10.0
+drift = 10.0
+drift_repair = 5.0
 
 [pause.causes]
 "gate:{1}" = 'gate ([\w-]+) failed'

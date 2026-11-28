@@ -301,6 +301,10 @@ class Pause:
     wait_minutes: int = 30  # a timed pause with no reset time in its reason
     max_ticket_usd: float = 0.0  # agent dollars per ticket since its last release; 0 = no cap
     max_agent_runs: int = 0  # agent runs per ticket since its last release; 0 = no cap
+    max_ticket_usd_total: float = 0.0  # agent dollars per ticket over all its runs; 0 = no cap
+    step_day_usd: Mapping[str, float] = dataclasses.field(
+        default_factory=dict
+    )  # move step -> $/day
 
 
 @dataclass(frozen=True)
@@ -978,6 +982,8 @@ def _pause(raw: Mapping[str, Any]) -> Pause:
         wait_minutes=int(raw.get("wait_minutes", 30)),
         max_ticket_usd=float(raw.get("max_ticket_usd", 0.0)),
         max_agent_runs=int(raw.get("max_agent_runs", 0)),
+        max_ticket_usd_total=float(raw.get("max_ticket_usd_total", 0.0)),
+        step_day_usd={str(k): float(v) for k, v in dict(raw.get("step_day_usd", {})).items()},
     )
 
 

@@ -259,7 +259,21 @@ def test_a_rejected_task_is_released_for_a_new_try(
     assert specstage.run(cfg, cfg.stages[0], ID) == 1
     assert specstage.run(cfg, cfg.stages[0], ID) == 1  # not retried while rejected
     monkeypatch.chdir(env["repo"])
-    assert cli.main(["release", ID, "--stage", "spec", "--config-json", _json(env)]) == 0
+    assert (
+        cli.main(
+            [
+                "release",
+                "--owner-words",
+                "the owner releases it (test)",
+                ID,
+                "--stage",
+                "spec",
+                "--config-json",
+                _json(env),
+            ]
+        )
+        == 0
+    )
     assert stages.StageState(cfg, "spec").status(ID) == stages.RELEASED
 
 

@@ -322,6 +322,36 @@ def _merged(cfg: Config, cid: str) -> bool:
     return kind == TICKET and bool(ref) and state.State(cfg).is_merged(ref)
 
 
+def _signature(cfg: Config, reason: str) -> str:
+    """Return what makes two failures the same: their cause ids, else the reason without numbers."""
+    ids = cause_ids(cfg, reason)
+    return ",".join(sorted(ids)) if ids else re.sub(r"[\d\s]+", " ", reason)[:160].strip()
+
+
+def remember_release(cfg: Config, task_id: str, reason: str) -> None:
+    """Record the failure a release claims to fix (``again`` compares the next one with it)."""
+    if not reason:
+        return
+    with _lock(cfg):
+        data = _read(cfg)
+        data.setdefault("released", {})[task_id] = _signature(cfg, reason)
+        _write(cfg, data)
+
+
+def again(cfg: Config, task_id: str, reason: str) -> bool:
+    """Return True when ``reason`` is the failure the ticket's last release claimed to fix.
+
+    B-orchestrator-055: tickets were released as fixed and failed the same way again and again;
+    such a ticket now stops for review instead of another run. A different failure, or a
+    success (``reason`` ""), forgets the release.
+    """
+    with _lock(cfg):
+        data = _read(cfg)
+        claimed = data.setdefault("released", {}).pop(task_id, None)
+        _write(cfg, data)
+    return bool(reason) and claimed is not None and claimed == _signature(cfg, reason)
+
+
 def waiting_for(cfg: Config, kind: str) -> list[str]:
     """Return the tickets waiting for their own ``<kind>:<ticket>`` cause."""
     data = _read(cfg)
@@ -365,6 +395,8 @@ def over_cap(cfg: Config, run_dir: Path) -> str | None:
     """Return why the ticket of ``run_dir`` may run no more agents (its caps), else None."""
     p = cfg.pause
     usd, runs = _costs(run_dir)
+    if p.max_ticket_usd_total and usd >= p.max_ticket_usd_total:  # never restarted (B-055)
+        return f"ticket cap reached: ${usd:.2f} over all its runs, of ${p.max_ticket_usd_total:.2f}"
     base = _read(cfg)["cap_base"].get(run_dir.name, {})
     usd -= float(base.get("usd", 0.0))
     runs -= int(base.get("runs", 0))
@@ -373,6 +405,22 @@ def over_cap(cfg: Config, run_dir: Path) -> str | None:
     if p.max_agent_runs and runs >= p.max_agent_runs:
         return f"ticket cap reached: {runs} agent runs of {p.max_agent_runs} since its last release"
     return None
+
+
+def step_capped(cfg: Config, step: str, today: str) -> str | None:
+    """Return why move step ``step`` may not run again today (``[pause.step_day_usd]``)."""
+    caps = cfg.pause.step_day_usd
+    cap = caps.get(step, caps.get("default", 0.0))
+    path = cfg.state_dir / "runs" / "moves" / "costs.tsv"
+    if not cap or not path.is_file():
+        return None
+    spent = 0.0
+    for line in path.read_text(encoding="utf-8").splitlines():
+        cols = line.split("\t")
+        if len(cols) > 3 and cols[0].startswith(today) and cols[1] == step:  # noqa: PLR2004
+            with contextlib.suppress(ValueError):
+                spent += float(cols[3] or 0.0)
+    return f"{step} day cap reached: ${spent:.2f} of ${cap:.2f} today" if spent >= cap else None
 
 
 def reset_cap(cfg: Config, run_dir: Path) -> None:

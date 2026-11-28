@@ -88,6 +88,17 @@ def run(cfg: Config, stage_spec: StageSpec, task_id: str, job: type[_Job] | None
             try:
                 runner.go()
             except _Stop as stop:
+                if pause.again(cfg, task_id, stop.reason):  # B-orchestrator-055
+                    stop = _Stop(
+                        pause.NEEDS_REVIEW,
+                        f"the same failure after a release (the fix did not work): {stop.reason}",
+                    )
+                if "hands work away to no named ticket" in stop.reason:
+                    moves.post_once(  # a part of a Version line no ticket builds (B-055)
+                        cfg, task_id, sender=stage_spec.name, to="vp-rnd", kind="ask",
+                        text=f"{task_id}: a Version line part no ticket builds: "
+                        + stop.reason[:1200],
+                    )  # fmt: skip
                 waits = pause.hold(cfg, task_id, stop.reason, stage=stage_spec.name)
                 status = pause.WAITING if waits else stop.status  # waiting: no dispute
                 rec.set(task_id, status, stop.reason)
@@ -105,6 +116,7 @@ def run(cfg: Config, stage_spec: StageSpec, task_id: str, job: type[_Job] | None
                 _dead_end(cfg, stage_spec, task_id, FAILED, reason)
                 print(f"{stage_spec.name}/{task_id}: {FAILED}: {reason}")
                 return 1
+            pause.again(cfg, task_id, "")  # a success forgets the release
             pause.hold(cfg, task_id, "", stage=stage_spec.name)  # a done task breaks a streak
             rec.set(task_id, stages.DONE, f"handed to {stage_spec.next}")
             print(f"{stage_spec.name}/{task_id}: done, handed to {stage_spec.next}")
@@ -177,7 +189,10 @@ class _Job:
         self.preflight()
         if self.wt.exists():  # an earlier run's worktree is renamed, never deleted
             aside = self.wt.with_name(f"{self.wt.name}-rerun{datetime.now(UTC):%H%M%S%f}")
-            gitops.git(cfg.repo, "worktree", "move", str(self.wt), str(aside))
+            try:
+                gitops.git(cfg.repo, "worktree", "move", str(self.wt), str(aside))
+            except gitops.GitError:  # a leftover folder git no longer knows: renamed (B-055)
+                self.wt.rename(aside)
             state.ops_log(
                 cfg,
                 self.item.task_id,
@@ -632,6 +647,6 @@ def repair(cfg: Config, stage_spec: StageSpec, task_id: str) -> bool:
     ):
         return True  # nothing drifts (any more): the ticket may go on
     rec = stages.StageState(cfg, stage_spec.name)
-    if rec.status(task_id) in (stages.DONE, REJECTED):  # a refused repair may be asked again
+    if rec.status(task_id) in (stages.DONE, REJECTED, FAILED):  # a refused repair, asked again
         rec.set(task_id, stages.RELEASED, "drift repair")
     return run(cfg, stage_spec, task_id, _RepairJob) == 0

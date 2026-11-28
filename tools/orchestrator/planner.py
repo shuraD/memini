@@ -164,6 +164,9 @@ def flow_brief(
 def _ask(cfg: Config, prompt: str, step: str = "planner") -> str:
     """Run the audit engine once (no tools) as ``step`` (its model); return the answer text."""
     name = engine.pick_engines(cfg, None)["audit"]
+    if capped := pause.step_capped(cfg, step, f"{datetime.now(UTC):%Y-%m-%d}"):
+        state.ops_log(cfg, step, "step_capped", capped)  # the item stays open (B-orchestrator-055)
+        raise StepCappedError(capped)
     with tempfile.TemporaryDirectory(prefix="memini-plan-") as tmp:
         argv = engine.command(
             cfg,
@@ -198,6 +201,10 @@ def _ask(cfg: Config, prompt: str, step: str = "planner") -> str:
 
 class EngineDownError(RuntimeError):
     """A move agent's engine did not run; the move stays open."""
+
+
+class StepCappedError(EngineDownError):
+    """A move step reached its dollar cap for the day; nothing ran and the move stays open."""
 
 
 def _record_cost(cfg: Config, step: str, name: str, cost: float | None, models: str) -> None:

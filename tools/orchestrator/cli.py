@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import fnmatch
 import json
 import os
 import re
@@ -1153,13 +1154,54 @@ def _cmd_release(cfg: config.Config, args: argparse.Namespace) -> int:
     if stages.is_withdrawn(cfg, args.task_id):
         print(f"{args.task_id}: withdrawn is final; only the owner reopens")
         return 1
+    if args.stage == config.CODE_STAGE:
+        last = str((state.State(cfg).task(args.task_id) or {}).get("reason", ""))
+    else:
+        rec = stages.StageState(cfg, stages.stage(cfg, args.stage).name).records()
+        last = str(rec.get(args.task_id, {}).get("reason", ""))
+    if refused := _release_refused(cfg, args, last):
+        print(f"{args.task_id}: not released: {refused}")
+        return 1
     if args.stage != config.CODE_STAGE:
         said = _release_any(cfg, args.task_id, args.reason, args.stage)
-        print(f"{args.stage}/{args.task_id}: {said}")
-        return 0 if said == "released" else 1
-    said = _release_code(cfg, args.task_id, args.reason)
-    print(f"{args.task_id}: {said}")
+    else:
+        said = _release_code(cfg, args.task_id, args.reason)
+    if said == "released":
+        pause.remember_release(cfg, args.task_id, last)  # its next failure is compared
+    print(f"{args.stage}/{args.task_id}: {said}")
     return 0 if said == "released" else 1
+
+
+def _release_refused(cfg: config.Config, args: argparse.Namespace, last: str) -> str | None:
+    """Return why a hand release is refused, None when it may go (B-orchestrator-055).
+
+    Owner 2026-11-28: tickets were released as fixed and failed the same way again. A release
+    needs a commit whose ``Fixes-Cause:`` line names the ticket or one of its cause ids, or the
+    owner's words; a ticket that only waited for the usage limit to pass needs neither.
+    """
+    if args.owner_words:
+        return None
+    ids = pause.cause_ids(cfg, last)
+    if ids and all(
+        any(fnmatch.fnmatch(c, t.replace("{1}", "*")) for t in cfg.pause.timed) for c in ids
+    ):
+        return None
+    if not args.fixed_by:
+        return (
+            f"name the fix: --fixed-by <commit> whose {cfg.pause.fix_trailer}: line names "
+            f"{args.task_id} or one of its causes ({', '.join(ids) or 'none found'}), "
+            "or --owner-words"
+        )
+    msg = gitops.git(cfg.repo, "show", "-s", "--format=%B", args.fixed_by, check=False).stdout
+    named = {
+        w.strip()
+        for line in msg.splitlines()
+        if line.startswith(f"{cfg.pause.fix_trailer}:")
+        for w in line.split(":", 1)[1].split(",")
+    }
+    if named & {args.task_id, *ids}:
+        return None
+    return f"commit {args.fixed_by} declares no {cfg.pause.fix_trailer} for {args.task_id} or {ids}"
 
 
 def _release_code(cfg: config.Config, task_id: str, reason: str) -> str:
@@ -1213,8 +1255,9 @@ def _cmd_drift_repair(cfg: config.Config, args: argparse.Namespace) -> int:
         return 2
     fixed = []
     for tid in args.tickets:
-        if pause.paused(cfg, pause.ALL) is not None:
-            print("the pipeline is paused (the engine is down): stopped")
+        down = pause.paused(cfg, pause.ALL)
+        if down is not None and "engine:down" in down.get("causes", []):
+            print("the engine is down: stopped")
             break
         ok = specstage.repair(cfg, cfg.stages[0], tid)
         if ok:
@@ -1265,6 +1308,15 @@ def _release_any(cfg: config.Config, task_id: str, reason: str, stage: str) -> s
         with state.task_lock(cfg, f"{stage}-{task_id}"):
             if rec.status(task_id) is None:
                 return "unknown task"
+            spec_stage = stages.stage(cfg, stage)
+            item = next(
+                (i for i in stages.read_stage_queue(spec_stage.queue) if i.task_id == task_id), None
+            )
+            if item is not None and specstage.spec_path(cfg, item).is_file():
+                # B-055: a sealed spec is never written again: the spec writer would refuse it,
+                # so the ticket waits for the drift repair instead of a run that cannot work
+                rec.set(task_id, pause.WAITING, "the spec is sealed: waits for drift-repair")
+                return "waits for drift-repair (its spec is sealed)"
             rec.set(task_id, stages.RELEASED, reason)
             _set_aside(cfg, task_id)
             pause.reset_cap(cfg, cfg.state_dir / "runs" / f"{task_id}.{stage}")
@@ -1344,6 +1396,8 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     rel = add("release", "mark a task released (frees its paths and worker)")
     rel.add_argument("task_id")
     rel.add_argument("--reason", default="released by the owner")
+    rel.add_argument("--fixed-by", default="", help="the commit whose Fixes-Cause names the fix")
+    rel.add_argument("--owner-words", default="", help="the owner's words that release it")
     rel.add_argument("--stage", default=config.CODE_STAGE, help="the task's stage (default code)")
     pz = add("pause", "stop a queue or the whole pipeline until a fix: no new ticket starts")
     pz_where = pz.add_mutually_exclusive_group(required=True)

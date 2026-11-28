@@ -493,7 +493,19 @@ def test_one_task_per_worker(env: dict[str, Any]) -> None:
 def test_released_task_frees_its_paths(env: dict[str, Any]) -> None:
     cfg = _cfg(env)
     state.State(cfg).claim("T-other-001", "w1", ("src/memini/",))
-    assert cli.main(["release", "T-other-001", "--config-json", json.dumps(_overrides(env))]) == 0
+    assert (
+        cli.main(
+            [
+                "release",
+                "--owner-words",
+                "the owner releases it (test)",
+                "T-other-001",
+                "--config-json",
+                json.dumps(_overrides(env)),
+            ]
+        )
+        == 0
+    )
     state.State(cfg).claim("T-two-001", "w1", ("src/memini/",))
     history = state.State(cfg).task("T-other-001")["history"]
     assert [h["status"] for h in history] == ["active", "released"]  # history kept
@@ -1814,7 +1826,14 @@ def test_r3_4_release_takes_the_run_lock(
     state.State(cfg).claim("T-other-001", "w1", ("src/memini/core/x/",))
     with (cfg.state_dir / "run.lock").open("a+") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        args = ["release", "T-other-001", "--config-json", json.dumps(_overrides(env))]
+        args = [
+            "release",
+            "--owner-words",
+            "the owner releases it (test)",
+            "T-other-001",
+            "--config-json",
+            json.dumps(_overrides(env)),
+        ]
         assert cli.main(args) == 1
     assert "another orchestrator run is active" in capsys.readouterr().out
     assert state.State(cfg).task("T-other-001")["status"] == "active"
@@ -2175,7 +2194,19 @@ def test_a_restart_with_the_same_spec_reuses_the_sealed_qa_tests(
     _plan(env, monkeypatch, coder=[{"stdout": ""}, {"stdout": ""}, *_coder({IMPL: GOOD})])
     cfg = _cfg(env)
     assert pipeline.run_task(cfg, _task(env)).status == "rejected"
-    assert cli.main(["release", TASK, "--config-json", json.dumps(_overrides(env))]) == 0
+    assert (
+        cli.main(
+            [
+                "release",
+                "--owner-words",
+                "the owner releases it (test)",
+                TASK,
+                "--config-json",
+                json.dumps(_overrides(env)),
+            ]
+        )
+        == 0
+    )
     assert pipeline.run_task(cfg, _task(env)).status == "merged"
     assert len(_prompts(env, "qa")) == 1
     assert state.ops_count(cfg, TASK, "qa_reused") == 1

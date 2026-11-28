@@ -197,7 +197,12 @@ def _drifts(cfg: Config, task: Task) -> list[str]:
     item = items.get(task.task_id)
     if item is None:
         return []
-    return drift.gate(cfg, task.task_id, item.title, task.spec.read_text(encoding="utf-8"))
+    from tools.orchestrator import planner  # noqa: PLC0415 — planner imports the code stage
+
+    try:
+        return drift.gate(cfg, task.task_id, item.title, task.spec.read_text(encoding="utf-8"))
+    except planner.EngineDownError as exc:  # the engine is down or the drift step is capped
+        return [f"the drift check could not run: {exc}"]
 
 
 def _run_locked(cfg: Config, task: Task, sp: spec.Spec, known_ids: Collection[str]) -> Outcome:
@@ -239,6 +244,13 @@ def _run_locked(cfg: Config, task: Task, sp: spec.Spec, known_ids: Collection[st
         _tool_broke(cfg, task.task_id, reason)
         outcome = Outcome(task.task_id, FAILED, reason, run.wt)
     rejected = outcome.status in (REJECTED, FAILED, pause.NEEDS_REVIEW)
+    if pause.again(cfg, task.task_id, outcome.reason if rejected else ""):
+        outcome = dataclasses.replace(
+            outcome,
+            status=pause.NEEDS_REVIEW,
+            reason=f"the same failure after a release (the fix did not work): {outcome.reason}",
+        )
+        state.inbox_append(cfg, task.task_id, "fix did not work", 2, outcome.reason[:1500])
     if pause.hold(cfg, task.task_id, outcome.reason if rejected else "") and rejected:
         outcome = dataclasses.replace(outcome, status=pause.WAITING)  # no attempt, no dispute
     st.update(

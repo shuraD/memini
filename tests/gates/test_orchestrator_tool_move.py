@@ -100,7 +100,16 @@ def test_release_sets_the_leftover_spec_worktree_aside(
     _git(env["repo"], "worktree", "add", "-q", "--detach", str(left), "HEAD")
     stages.StageState(cfg, cfg.stages[0].name).set(TASK, "failed", "x")
     args = cli.parser().parse_args(
-        ["release", TASK, "--stage", cfg.stages[0].name, "--reason", "r"]
+        [
+            "release",
+            "--owner-words",
+            "the owner releases it (test)",
+            TASK,
+            "--stage",
+            cfg.stages[0].name,
+            "--reason",
+            "r",
+        ]
     )
     assert cli._cmd_release(cfg, args) == 0
     assert not left.exists()

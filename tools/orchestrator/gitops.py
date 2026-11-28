@@ -178,7 +178,10 @@ def set_aside(repo: Path, worktrees: Path, prefix: str, task_id: str, tag: str) 
     for name in (task_id, f"{task_id}.gate", f"{task_id}.merge", f"{task_id}.spec"):
         old = worktrees / name
         if old.exists():
-            git(repo, "worktree", "move", str(old), str(worktrees / f"{name}-{tag}"))
+            try:
+                git(repo, "worktree", "move", str(old), str(worktrees / f"{name}-{tag}"))
+            except GitError:  # a leftover folder git no longer knows: renamed, never deleted
+                old.rename(worktrees / f"{name}-{tag}")
             moved.append(name)
     branch = f"{prefix}{task_id}"
     if git(repo, "rev-parse", "--verify", "--quiet", branch, check=False).stdout:
