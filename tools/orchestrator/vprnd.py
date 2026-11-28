@@ -163,8 +163,10 @@ def review_doc(cfg: Config, move: moves.Move) -> str:
     else:
         spec = cfg.cards_dir / card.squad / "SPEC.md"
         size = len(spec.read_text(encoding="utf-8").splitlines()) if spec.exists() else 0
-        if not p["cites"] or any(not 1 <= n <= size for n in p["cites"]):
-            reasons.append("the fix does not cite existing SPEC lines")
+        owner = re.search(r'\bowner \d{4}-\d{2}-\d{2}:\s*"[^"]+"', move["text"])
+        if owner is None and (not p["cites"] or any(not 1 <= n <= size for n in p["cites"])):
+            # the owner's quoted words are the source of a fix too (B-orchestrator-060)
+            reasons.append("the fix does not cite existing SPEC lines nor the owner's words")
     if reasons:
         state.inbox_append(cfg, move["task"], "heavy card fix", 2, f"{move['text']} {reasons[0]}.")
         return json.dumps({"approved": False, "reason": "heavy: " + "; ".join(reasons)})

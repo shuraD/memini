@@ -298,7 +298,10 @@ def inputs_problems(cfg: Config, ticket: Ticket) -> list[str]:
     # a name the ticket's own Version lines require is not invented (owner 2026-11-28: "one
     # source of true"); a name only the old code shows is still refused
     version = version_text(cfg, ticket.text)
+    tests = tuple(cfg.qa_allow)  # the spec stage writes the ticket's tests later (B-060)
     for p in dict.fromkeys(_PATH.findall(text)):
+        if p.startswith(tests):
+            continue
         if p != ticket.module and p not in version and not _on_main(cfg, p, path=True):
             out.append(f"file {p} does not exist on main")
     for v in dict.fromkeys(_ENV.findall(text)):
@@ -315,10 +318,17 @@ def inputs_problems(cfg: Config, ticket: Ticket) -> list[str]:
 
 
 def _cycle(tickets: Sequence[Ticket]) -> list[str]:
-    """Return the ticket ids on a dependency cycle (explicit deps plus same-file order)."""
+    """Return the ticket ids on a dependency cycle (explicit deps plus same-file order).
+
+    The same-file order is the approved split's ``Order:`` label, as slicing validated it, never
+    the place in the queue file: a re-cut ticket appended at the end "depended" on every later
+    ticket of its file and closed loops through the E2E tickets (B-orchestrator-060). A ticket
+    with no label (a fix ticket) has only its explicit dependencies.
+    """
     edges: dict[str, set[str]] = {t.id: set(t.deps) for t in tickets}
     last: dict[str, str] = {}
-    for t in tickets:
+    labelled = [t for t in tickets if schedule.order_key(t.text)]
+    for t in sorted(labelled, key=lambda t: schedule.order_key(t.text)):
         if t.module in last:
             edges[t.id].add(last[t.module])
         last[t.module] = t.id
@@ -388,7 +398,7 @@ def problems(
         for label in _PARTS
         if not part(ticket.text, label)
     ]
-    squad = part(ticket.text, SQUAD)
+    squad = (part(ticket.text, SQUAD).split() or [""])[0].rstrip(".,;:")  # the role (B-060)
     if squad and squad_queue(cfg, squad) is None:
         out.append(f"{SQUAD}: {squad} is not a role with a coding queue")
     if top and not gates.TOP_CALLER.fullmatch(top):

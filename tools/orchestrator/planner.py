@@ -488,6 +488,10 @@ def reissue(  # noqa: PLR0911
         if isinstance(said, str):
             return said
         found = said
+    reason = "the corrected ticket was refused twice by the ready gate: " + "; ".join(found)
+    # B-orchestrator-060: a refused re-cut was a dead end; it now stops for the owner, visibly
+    state.State(cfg).update(task, "needs_review", reason=reason[:1000])
+    state.inbox_append(cfg, task, "needs the owner", 2, reason[:1500])
     return "refused by the ready gate: " + "; ".join(found)
 
 
