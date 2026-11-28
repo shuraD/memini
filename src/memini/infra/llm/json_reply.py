@@ -1,12 +1,13 @@
 """JSON replies of an LLM: ask for JSON, parse it, salvage partial lists, validate a schema.
 
-Skeleton (SK-3): ask_json, aask_json, parse_json and salvage_items are implemented;
-validate is a stub that a later task implements.
+validate checks a decoded value against a JSON-Schema subset with only lossless fixes.
 """
 
 from __future__ import annotations
 
+import copy
 import json
+import math
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -316,6 +317,228 @@ def salvage_items(text: str, key: str | None = None) -> list[Any]:
         pos += 1
 
 
+_INT_TEXT = r"[+-]?[0-9]+"
+_BOOL_TEXT = {"true": True, "false": False}
+
+
+def _exact(value: Any, kind: str) -> bool:
+    """Tell whether ``value`` already is of the JSON-Schema type ``kind``; return that flag."""
+    if isinstance(value, bool):
+        return kind == "boolean"
+    checks: dict[str, Callable[[Any], bool]] = {
+        "object": lambda v: isinstance(v, dict),
+        "array": lambda v: isinstance(v, list),
+        "string": lambda v: isinstance(v, str),
+        "integer": lambda v: isinstance(v, int),
+        "number": lambda v: isinstance(v, (int, float)),
+        "null": lambda v: v is None,
+    }
+    check = checks.get(kind)
+    return check is not None and check(value)
+
+
+def _text_number(text: str) -> tuple[bool, Any]:
+    """Read ``text`` (stripped) as an int, else as a finite float; return (ok, number)."""
+    text = text.strip()
+    if re.fullmatch(_INT_TEXT, text):
+        return True, int(text)
+    try:
+        number = float(text)
+    except ValueError:
+        return False, None
+    return math.isfinite(number), number
+
+
+def _to_integer(value: Any) -> tuple[bool, Any]:
+    """Fix ``value`` (integral float or integer text) into an int; return (ok, int)."""
+    if isinstance(value, float) and value.is_integer():
+        return True, int(value)
+    if isinstance(value, str) and re.fullmatch(_INT_TEXT, value.strip()):
+        return True, int(value.strip())
+    return False, None
+
+
+def _to_number(value: Any) -> tuple[bool, Any]:
+    """Fix ``value`` (text of a finite number) into a number; return (ok, number)."""
+    return _text_number(value) if isinstance(value, str) else (False, None)
+
+
+def _to_string(value: Any) -> tuple[bool, Any]:
+    """Fix ``value`` (an int or float) into its text; return (ok, text)."""
+    return (True, str(value)) if isinstance(value, (int, float)) else (False, None)
+
+
+def _to_boolean(value: Any) -> tuple[bool, Any]:
+    """Fix ``value`` (text "true"/"false", any case, stripped) into a bool; return (ok, bool)."""
+    if not isinstance(value, str):
+        return False, None
+    word = value.strip().lower()
+    return word in _BOOL_TEXT, _BOOL_TEXT.get(word)
+
+
+def _to_array(value: Any) -> tuple[bool, Any]:
+    """Unwrap ``value`` (an object of one key holding an array) to that array; return (ok, list)."""
+    if isinstance(value, dict) and len(value) == 1:
+        inner = next(iter(value.values()))
+        return isinstance(inner, list), inner
+    return False, None
+
+
+_FIXES: dict[str, Callable[[Any], tuple[bool, Any]]] = {
+    "integer": _to_integer,
+    "number": _to_number,
+    "string": _to_string,
+    "boolean": _to_boolean,
+    "array": _to_array,
+}
+
+
+def _coerce(value: Any, kind: str) -> tuple[bool, Any]:
+    """Apply the lossless fix turning ``value`` into JSON-Schema type ``kind``; return (ok, fixed).
+
+    Only the fixes of the specification are made; a bool is never coerced.
+    """
+    fix = _FIXES.get(kind)
+    if fix is None or isinstance(value, bool):
+        return False, None
+    return fix(value)
+
+
+def _pick_type(value: Any, kinds: list[Any]) -> tuple[bool, str, Any]:
+    """Choose the first of ``kinds`` that ``value`` matches exactly, else the first it coerces to.
+
+    Returns (ok, chosen kind, possibly fixed value).
+    """
+    for kind in kinds:
+        if _exact(value, kind):
+            return True, kind, value
+    for kind in kinds:
+        ok, fixed = _coerce(value, kind)
+        if ok:
+            return True, kind, fixed
+    return False, "", None
+
+
+def _key_norm(key: str) -> str:
+    """Normalize the object ``key`` (lower-case, stripped, "-" and " " to "_"); return it."""
+    return key.strip().lower().replace("-", "_").replace(" ", "_")
+
+
+def _same(left: Any, right: Any) -> bool:
+    """Tell whether ``left`` equals ``right`` without a bool equalling a number; return that."""
+    return isinstance(left, bool) == isinstance(right, bool) and left == right
+
+
+def _check_enum(value: Any, allowed: list[Any], path: str, errors: list[str]) -> tuple[bool, Any]:
+    """Match ``value`` to a member of ``allowed`` (str ignoring case/spaces); return (ok, member).
+
+    A miss appends one message for ``path`` to ``errors``.
+    """
+    for member in allowed:
+        if _same(value, member):
+            return True, member
+    if isinstance(value, str):
+        wanted = value.strip().lower()
+        for member in allowed:
+            if isinstance(member, str) and member.strip().lower() == wanted:
+                return True, member
+    errors.append(f"{path}: {value!r} is not one of {allowed!r}")
+    return False, None
+
+
+def _check_object(
+    value: dict[Any, Any], schema: Mapping[str, Any], path: str, errors: list[str]
+) -> tuple[bool, Any]:
+    """Validate the dict ``value`` against the object ``schema`` at ``path``; return (ok, kept).
+
+    Keys are renamed to declared properties by spelling; failing optional properties are
+    dropped, undeclared keys are kept unchanged; problems are appended to ``errors``.
+    """
+    properties: Mapping[str, Any] = schema.get("properties") or {}
+    required = [name for name in schema.get("required") or [] if isinstance(name, str)]
+    by_norm: dict[str, str] = {}
+    for name in properties:
+        by_norm.setdefault(_key_norm(name), name)
+    renamed: dict[Any, Any] = {}
+    for key, item in value.items():
+        target = key
+        if isinstance(key, str) and key not in properties:
+            target = by_norm.get(_key_norm(key), key)
+            if target in value or target in renamed:
+                target = key
+        renamed[target] = item
+    ok = True
+    kept: dict[Any, Any] = {}
+    for key, item in renamed.items():
+        if key not in properties:
+            kept[key] = copy.deepcopy(item)
+            continue
+        item_ok, fixed = _check(item, properties[key], f"{path}.{key}", errors)
+        if item_ok:
+            kept[key] = fixed
+        elif key in required:
+            ok = False
+    for name in required:
+        if name not in renamed:
+            errors.append(f"{path}: missing required property {name!r}")
+            ok = False
+    return ok, kept if ok else None
+
+
+def _check_array(
+    value: list[Any], schema: Mapping[str, Any], path: str, errors: list[str]
+) -> tuple[bool, Any]:
+    """Validate the list ``value`` against the array ``schema`` at ``path``; return (ok, kept).
+
+    Failing items are dropped; minItems and maxItems are checked on the kept items and an
+    array out of bounds fails itself, never truncated; problems are appended to ``errors``.
+    """
+    item_schema: Mapping[str, Any] = schema.get("items") or {}
+    kept: list[Any] = []
+    for index, item in enumerate(value):
+        item_ok, fixed = _check(item, item_schema, f"{path}[{index}]", errors)
+        if item_ok:
+            kept.append(fixed)
+    low = schema.get("minItems")
+    high = schema.get("maxItems")
+    if isinstance(low, int) and len(kept) < low:
+        errors.append(f"{path}: {len(kept)} valid items, fewer than minItems {low}")
+        return False, None
+    if isinstance(high, int) and len(kept) > high:
+        errors.append(f"{path}: {len(kept)} items, more than maxItems {high}")
+        return False, None
+    return True, kept
+
+
+def _check(value: Any, schema: Mapping[str, Any], path: str, errors: list[str]) -> tuple[bool, Any]:
+    """Validate ``value`` against ``schema`` at ``path``; return (ok, kept), appending problems."""
+    declared = schema.get("type")
+    kind = ""
+    if declared is not None:
+        kinds = declared if isinstance(declared, list) else [declared]
+        ok, kind, fixed = _pick_type(value, kinds)
+        if not ok:
+            errors.append(f"{path}: expected type {declared!r}, got {type(value).__name__}")
+            return False, None
+        value = fixed
+    if kind == "object":
+        ok, value = _check_object(value, schema, path, errors)
+    elif kind == "array":
+        ok, value = _check_array(value, schema, path, errors)
+    else:
+        ok, value = True, copy.deepcopy(value)
+    allowed = schema.get("enum")
+    if ok and isinstance(allowed, list):
+        ok, value = _check_enum(value, allowed, path, errors)
+    return ok, value if ok else None
+
+
 def validate(value: Any, schema: Mapping[str, Any]) -> tuple[Any, list[str]]:
-    """Check ``value`` against ``schema`` and return the kept value with the problems found."""
-    raise NotImplementedError
+    """Check ``value`` against ``schema`` and return the kept value with the problems found.
+
+    Only lossless fixes are applied; failing parts are dropped; a failing root gives None.
+    Each message starts with its path ("$", ".name", "[i]"); ``value`` is never mutated.
+    """
+    errors: list[str] = []
+    _ok, kept = _check(value, schema, "$", errors)
+    return kept, errors
