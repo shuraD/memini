@@ -1,6 +1,7 @@
 src/memini/core/archrag/memory.py maybe_consolidate
 src/memini/core/ingest/structure.py parse_python
 src/memini/core/query/engine.py classify_by_keywords
+src/memini/extensions/registry.py guard_commit
 src/memini/infra/graph/corpus.py write_links
 src/memini/infra/llm/json_reply.py aask_json
 src/memini/infra/llm/json_reply.py ask_json
