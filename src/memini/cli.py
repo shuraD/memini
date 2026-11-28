@@ -14,7 +14,7 @@ from pathlib import Path
 from memini.core.archrag import memory
 from memini.core.ingest import structure
 from memini.core.ingest.extract import extract_scope
-from memini.extensions import qa
+from memini.extensions import codegraph, qa
 from memini.extensions.codegraph import ingest_code_graph
 from memini.infra import runtime
 from memini.infra.graph import store as graph_store
@@ -232,8 +232,22 @@ def code_ask(args: argparse.Namespace) -> int:
 
 
 def code_validate(args: argparse.Namespace) -> int:
-    """Validate the code graph named in ``args`` and return the exit code."""
-    raise NotImplementedError
+    """Validate the code graph JSON named in ``args`` offline; return the exit code 0 or 2.
+
+    Reads ``args.graph_json``, ``args.question`` and ``args.sample``. When the graph file
+    does not exist, writes one error line naming it to stderr and returns 2 without
+    analysing. Otherwise calls ``codegraph.analyze_code_graph`` once with no store and no
+    scope, prints its result as one JSON document and returns 0.
+    """
+    graph_json = Path(args.graph_json)
+    if not graph_json.is_file():
+        _report_error(f"missing graph JSON file: {graph_json}")
+        return 2
+    analysis = codegraph.analyze_code_graph(
+        args.question, store=None, scope=None, graph_json=graph_json, sample=args.sample
+    )
+    print(json.dumps(analysis, default=str))  # noqa: T201 — the CLI's result on stdout
+    return 0
 
 
 def setup_grammars(args: argparse.Namespace) -> int:
