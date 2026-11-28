@@ -6,6 +6,13 @@ Skeleton (SK-3): every handler is a stub; later tasks build the parser and the h
 from __future__ import annotations
 
 import argparse
+import logging
+
+from memini.core.archrag import memory
+from memini.infra import runtime
+from memini.infra.graph.schema import load_schema
+
+_AUTHOR = "cli"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -39,8 +46,32 @@ def mem_add(args: argparse.Namespace) -> int:
 
 
 def mem_update(args: argparse.Namespace) -> int:
-    """Supersede the memory unit named in ``args`` with its new text and return the exit code."""
-    raise NotImplementedError
+    """Supersede the memory unit named in ``args`` with its new text and return the exit code.
+
+    Reads ``args.id``, ``args.text``, ``args.scope`` and ``args.project``. The new text is
+    written as one new memory unit through ``ingest_units``; the old unit is kept, marked
+    superseded and linked from the new one. On success prints one line with both ids and
+    returns 0; when the old id is not in the scope, prints one error line and returns 1.
+    """
+    names = load_schema().names
+    store, scope = runtime.open_store(guard=True, scope=args.scope, project=args.project)
+    new_ids = memory.ingest_units(
+        store, scope, [{names.properties.summary: args.text}], updated_by=_AUTHOR
+    )
+    try:
+        store.supersede(names.labels.entity, scope, new_ids[0], args.id, updated_by=_AUTHOR)
+    except LookupError as error:
+        _report_error(f"{args.id}: {error}")
+        return 1
+    print(f"{new_ids[0]} supersedes {args.id}")  # noqa: T201 — the CLI's result line on stdout
+    return 0
+
+
+def _report_error(message: str) -> None:
+    """Write the one-line ``message`` to the standard error stream; returns nothing."""
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    handler.emit(logging.makeLogRecord({"msg": message, "levelno": logging.ERROR}))
 
 
 def mem_delete(args: argparse.Namespace) -> int:
