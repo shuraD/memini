@@ -222,7 +222,7 @@ def test_qa_tests_refused_before_sealing_post_one_dispute_with_the_deny_word(
     """QA tests holding a denied word end REJECTED before sealing; the dispute names the word."""
     word = "import " + "importlib"
     assert gates.text_problems(word, _cfg(env).deny_patterns)  # the premise: this word is denied
-    text = f"{word}\n" + QA_TEST
+    text = f"{word}\n" + QA_TEST + "\n_ = importlib\n"  # used: the autofix keeps it
     _plan(env, monkeypatch, qa=[{"write": {"tests/unit/test_calc.py": text}}])
     cfg = _cfg(env)
     out = pipeline.run_task(cfg, _task(env))

@@ -18,6 +18,10 @@ The old code, when a line has one, is reference only and may be broken: where it
 from the requirement, the requirement wins.
 $cards
 
+Other tickets that build part of the same card lines (cite one of these ids in out_of_scope for a
+part it builds; a part no ticket below builds is built here):
+$others
+
 Read first (they are copied into this checkout; read nothing else outside it):
 $sources
 Files under .sources/deps/ are the specs of the tasks this one depends on: use their

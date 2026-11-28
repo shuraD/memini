@@ -1948,7 +1948,7 @@ def test_a_parallel_run_still_guards_what_it_owns(env: dict[str, Any]) -> None:
 # output, then the slice is rejected before any coder runs.
 # Tests-Author: Claude/vp-rnd (new tests for its own change).
 # --------------------------------------------------------------------------------------------
-LINT_BAD = "import os\n" + QA_TEST  # an unused import: ruff F401
+LINT_BAD = "def _bad():\n    return undefined_name\n\n\n" + QA_TEST  # F821: no autofix removes it
 
 
 def test_qa_gets_one_retry_when_its_tests_fail_lint(
@@ -1968,7 +1968,7 @@ def test_qa_gets_one_retry_when_its_tests_fail_lint(
     assert out.status == "merged", out.reason
     prompts = _prompts(env, "qa")
     assert len(prompts) == 2
-    assert "F401" in prompts[1]  # the retry names the lint failure
+    assert "F821" in prompts[1]  # the retry names the lint failure
 
 
 def test_qa_tests_that_stay_unlinted_reject_the_slice_before_the_coder(

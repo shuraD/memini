@@ -77,7 +77,7 @@ def marked_done(cfg: Config) -> dict[str, str]:
     path = cfg.version_file
     found: dict[str, str] = {}
     for line in path.read_text(encoding="utf-8").splitlines():
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        cells = enqueue.table_cells(line)
         if _ROW.match(line) and cells[3:4] == ["done"]:
             found[cells[0]] = " ".join(cells[4:6])
     return found
@@ -136,7 +136,7 @@ def _rewrite(path: Path, key: str, edits: dict[int, str]) -> bool:
     lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
     out = []
     for line in lines:
-        cells = line.rstrip("\n").split("|")
+        cells = enqueue._BAR.split(line.rstrip("\n"))  # an escaped \\| stays in its cell
         if len(cells) > max(edits) and cells[1].strip() == key:
             for col, value in edits.items():
                 cells[col] = f" {value} "
@@ -158,7 +158,7 @@ def _table_edits(
     A table with no header row uses ``card_column_index`` and ``evidence_column_index``.
     """
     for line in table.read_text(encoding="utf-8").splitlines():
-        header = [c.strip() for c in line.strip().strip("|").split("|")]
+        header = enqueue.table_cells(line)
         if line.lstrip().startswith("|") and header[0] == "#":
             wanted = {
                 cfg.card_column: text,

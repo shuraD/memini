@@ -204,7 +204,14 @@ pytest_args = ["-o", "addopts=", "-p", "no:cacheprovider"]
 # the formatter of the format gate and of qa_lint, run on the files each coder and QA
 # test-writer run changed before any gate (owner 2026-11-27: "why after coding agent finish the
 # formatting is not running as part of it?"); {files} = the agent's changed Python files
-autofix = [["{python}", "-m", "ruff", "format", "--quiet", "{files}"]]
+# then ruff's own fixes and the wrap of long comments and docstrings, which no formatter does
+# (owner 2026-11-28: "againt the lint it hsoudl be auytoanticly repaired , and ot be blocked")
+autofix = [
+  ["{python}", "-m", "ruff", "format", "--quiet", "{files}"],
+  ["{python}", "-m", "ruff", "check", "--fix", "--unsafe-fixes", "--quiet", "--exit-zero", "{files}"],
+  ["{python}", "-m", "tools.orchestrator.wrap", "{files}"],
+  ["{python}", "-m", "ruff", "format", "--quiet", "{files}"],
+]
 qa_lint = [
   ["{python}", "-m", "ruff", "check", "{files}"],
   ["{python}", "-m", "ruff", "format", "--check", "{files}"],
@@ -818,6 +825,9 @@ workers = 1
 # step (before_code) before any coder runs (B-orchestrator-051).
 in_spec = true
 before_code = true
+# owner 2026-11-28: the automatic repair burned $36.80 in 62 calls (50 on opus) and used up the
+# plan's tokens; off until it is cheap and bounded: a held ticket waits, nothing is paid
+repair = false
 # an out_of_scope item that hands work away must name the ticket id that builds it
 handoff_pattern = '(?i)\b(later|separate|another|follow-?up|future|next|new) (slice|unit|ticket|task|step|pass|work)|\b(left|deferred|postponed)\b'
 

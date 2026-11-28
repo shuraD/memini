@@ -141,6 +141,14 @@ def card_text(cfg: Config, ticket_text: str, *, details: bool = True) -> tuple[l
     return ids, "\n".join(lines)
 
 
+_BAR = re.compile(r"(?<!\\)\|")  # a column bar; ``\|`` inside a cell is text
+
+
+def table_cells(row: str) -> list[str]:
+    r"""Return the stripped cells of a markdown table row; an escaped ``\|`` stays in its cell."""
+    return [c.strip().replace("\\|", "|") for c in _BAR.split(row.strip().strip("|"))]
+
+
 def version_text(cfg: Config, ticket_text: str) -> str:
     """Return the Version text of a ticket's card lines: each line and its cells, no evidence."""
     known = cards(cfg)
@@ -162,7 +170,7 @@ def capability_row(cfg: Config, card_id: str) -> dict[str, str]:
     for row in path.read_text(encoding="utf-8").splitlines():
         if not row.lstrip().startswith("|"):
             continue
-        cells = [c.strip().replace("`", "") for c in row.strip().strip("|").split("|")]
+        cells = [c.replace("`", "") for c in table_cells(row)]
         if cells[0] == "#":
             header = [h.lower() for h in cells]
         elif header and cells[0] == card_id[1:]:
@@ -202,7 +210,7 @@ def evidence(cfg: Config, card_id: str) -> str:
     abbreviations = dict(_ABBREVIATION.findall(text))
     column = cfg.evidence_column_index - 1  # no header row: the configured position
     for row in text.splitlines():
-        cells = [c.strip() for c in row.strip().strip("|").split("|")]
+        cells = table_cells(row)
         if row.lstrip().startswith("|") and cells[0] == "#":  # the header names the column
             column = next(
                 (i for i, h in enumerate(cells) if h.lower().startswith(cfg.evidence_column)),

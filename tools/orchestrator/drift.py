@@ -64,14 +64,26 @@ def spec_text(cfg: Config, ticket: enqueue.Ticket | None) -> str:
 
 
 def sharers(cfg: Config) -> dict[str, list[str]]:
-    """Return card id -> ``<ticket> (<name>)`` of every live ticket of the approved splits."""
+    """Return card id -> ``<ticket> (<name>; builds <functions>)`` of every live ticket."""
     out: dict[str, list[str]] = {}
     for _, lines in split._approved_splits(cfg):
         for line in lines:
             if line.ticket and not stages.is_withdrawn(cfg, line.ticket):
+                builds = f"; builds {', '.join(line.functions)}" if line.functions else ""
                 for c in line.cards:
-                    out.setdefault(c, []).append(f"{line.ticket} ({line.name})")
+                    out.setdefault(c, []).append(f"{line.ticket} ({line.name}{builds})")
     return out
+
+
+def others_text(cfg: Config, ticket_id: str, ids: Sequence[str]) -> str:
+    """Return, per card line, the other tickets that build part of it (the names to cite)."""
+    shared = sharers(cfg)
+    rows = [
+        f"- {c}: {'; '.join(o)}"
+        for c in ids
+        if (o := [s for s in shared.get(c, []) if not s.startswith(f"{ticket_id} ")])
+    ]
+    return "\n".join(rows) or "(no other ticket builds these lines)"
 
 
 def check(
@@ -170,9 +182,14 @@ def repair_waiting(cfg: Config, repair: Callable[[str], bool]) -> list[str]:
         if tried.is_file() and sha in tried.read_text(encoding="utf-8").split():
             continue
         tried.parent.mkdir(parents=True, exist_ok=True)
-        with tried.open("a", encoding="utf-8") as fh:
-            fh.write(sha + "\n")
-        if repair(tid):
+        before = tried.read_text(encoding="utf-8") if tried.is_file() else ""
+        tried.write_text(before + sha + "\n", encoding="utf-8")
+        ok = repair(tid)
+        if pause.paused(cfg, pause.ALL) is not None:
+            # the engine went down during the repair: it was never tried (B-orchestrator-053)
+            tried.write_text(before, encoding="utf-8")
+            break
+        if ok:
             pause.clear(cfg, f"{CAUSE}:{tid}")
             fixed.append(tid)
     return fixed

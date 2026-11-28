@@ -236,6 +236,31 @@ def env_keys(cfg: Config) -> list[str]:
     return list(keys)
 
 
+def _no_hardcoding_rule(cfg: Config) -> list[str]:
+    """Return the no-hard-coding gate's own rule, from its config (B-orchestrator-054).
+
+    The agents were told only the graph-name rule of two folders, while this gate refuses a
+    schema name in any added line under its roots: three coders failed it twice each.
+    """
+    from tools.ci import no_hardcoding  # noqa: PLC0415 — the gate's own term list
+
+    try:
+        s = no_hardcoding.load_settings(cfg.repo)
+    except (OSError, ValueError, SystemExit, no_hardcoding.GateConfigError):
+        return []  # no gate config (a test repo): the gate itself does not run either
+    exact = sorted({t.text for t in s.terms if t.exact})
+    words = sorted({t.text for t in s.terms if not t.exact})
+    return [
+        f"- no-hard-coding gate (every added line under {', '.join(s.roots)}, except "
+        f"{', '.join(s.allow_paths)}): a string literal EQUAL to one of these names is refused, "
+        "a dict key or a query-result key included; take the name from the typed schema names "
+        "(the schema module the graph code already imports) or the config key instead: "
+        f"{', '.join(exact)}",
+        f"- a string literal that CONTAINS one of these words is refused the same way: "
+        f"{', '.join(words)}",
+    ]
+
+
 def rules_text(cfg: Config, top_caller: str = "") -> str:
     """Return the whole rule set as text, by who it binds: one source for every agent prompt.
 
@@ -268,6 +293,7 @@ def rules_text(cfg: Config, top_caller: str = "") -> str:
             f"- forbidden names: {join(cfg.forbidden_names)}",
             f"- in {join(cfg.graph_name_paths)} a NEW file may not hold a string literal equal to "
             "a name of config/graph_schema.yaml; use the typed names",
+            *_no_hardcoding_rule(cfg),
             "Tests (QA; hidden and visible, refused before sealing):",
             f"- denied regexes: {join(test_deny(cfg), '  ')}",
             f"- new test_*.py files only, under: {join(cfg.qa_allow)}",

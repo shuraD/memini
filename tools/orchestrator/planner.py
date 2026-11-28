@@ -186,7 +186,10 @@ def _ask(cfg: Config, prompt: str, step: str = "planner") -> str:
     if res.code != 0 and not cost:
         # the engine never worked (a usage limit): its text is no answer (B-orchestrator-050);
         # the whole pipeline pauses until the reset and the move stays open for then
-        last = (res.output.strip().splitlines() or [""])[-1][:300]
+        # the reset time may sit anywhere in the output (the last line is often the JSON
+        # result): without it the pause lasted 30 minutes and lifted into the limit (B-053)
+        found = re.search(cfg.pause.until_pattern, res.output) if cfg.pause.until_pattern else None
+        last = found[0] if found else (res.output.strip().splitlines() or [""])[-1][:300]
         reason = f"the {step} engine {name} did not run (exit {res.code}): {last}"
         pause.engine_down(cfg, step, reason)
         raise EngineDownError(reason)

@@ -23,6 +23,10 @@ The spec rules still hold: use only the approved skeleton's names; a part of a c
 ticket builds names that ticket's id in out_of_scope; every card line keeps its two acceptance
 lines (`- <id>: Given ..., Then ...` and `- <id> done: ...`), and each is named in a hidden test.
 
+Other tickets that build part of the same card lines (cite one of these ids in out_of_scope for a
+part it builds; a part no ticket below builds is built here):
+$others
+
 The ticket:
 -----
 $ticket

@@ -1231,7 +1231,8 @@ def _cmd_wait(cfg: config.Config, args: argparse.Namespace) -> int:
 
 def _lift(cfg: config.Config) -> list[str]:
     """Repair drifting specs, lift the pauses a fix or the reset clears; release what it frees."""
-    if cfg.drift.before_code and cfg.stages and pause.paused(cfg, pause.ALL) is None:
+    spec_queue = cfg.stages[0].queue.name if cfg.stages else ""
+    if cfg.drift.repair and spec_queue and pause.paused(cfg, spec_queue) is None:
         drift.repair_waiting(cfg, lambda t: specstage.repair(cfg, cfg.stages[0], t))
     return pause.lift(cfg, lambda t, r, stage: _release_any(cfg, t, r, stage) == "released")
 

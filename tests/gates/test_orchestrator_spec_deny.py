@@ -153,7 +153,7 @@ def test_a_lint_error_alone_is_reported_as_lint(
     env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Control for the order test: the lint check does reject this file."""
-    lint_only = "import os\n" + FAILING
+    lint_only = "def _bad():\n    return undefined_name  # F821: no tool fixes it\n\n\n" + FAILING
     cfg, code = _run(env, monkeypatch, lint_only, lint_only)
     assert code == 1
     assert "fail lint" in _reason(cfg)
@@ -163,7 +163,11 @@ def test_the_deny_scan_runs_before_lint(
     env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A file with a denied word and a lint error reports the denied word, not the lint output."""
-    both = "import os\n" + FAILING + "\n# socket\n"
+    both = (
+        "def _bad():\n    return undefined_name  # F821: no tool fixes it\n\n\n"
+        + FAILING
+        + "\n# socket\n"
+    )
     cfg, code = _run(env, monkeypatch, both, both)
     assert code == 1
     assert MESSAGE in _reason(cfg)

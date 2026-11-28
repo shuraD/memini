@@ -260,6 +260,7 @@ class _Job:
             skeleton=enqueue.part(item.title, enqueue.SKELETON) or "none",
             rules=engine.rules_text(cfg, self._top_caller()),
             failures=failures,
+            others=drift.others_text(cfg, item.task_id, self._card_lines()),
             **self.prompt_values(),
         )
         argv = engine.command(
@@ -568,6 +569,7 @@ class _RepairJob(_Job):
             tests="\n".join(f"== {n}\n{t}" for n, t in self.old_tests.items()),
             rules=engine.rules_text(cfg, self._top_caller()),
             failures=failures,
+            others=drift.others_text(cfg, item.task_id, self._card_lines()),
         )
         answer = planner._ask(cfg, prompt, step="drift_repair")
         found = re.findall(r"\{.*\}", answer, re.DOTALL)
