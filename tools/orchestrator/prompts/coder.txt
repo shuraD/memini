@@ -38,6 +38,11 @@ Reference (read-only context, never copied wholesale):
 $reference
 
 Card lines this task builds (the same text every agent and the Verifier reads):
+Each card line is the requirement, from the approved Version: its first line, then its
+Version cells (how it works, version, graph reads and writes). Every detail of "how it
+works" (each case, branch, field, threshold, default, library) is part of the requirement.
+The old code, when a line has one, is reference only and may be broken: where it differs
+from the requirement, the requirement wins.
 $cards
 
 Specification:

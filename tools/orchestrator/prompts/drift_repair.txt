@@ -1,0 +1,49 @@
+You repair one sealed specification and its hidden tests. You work once and stop. Use no tools:
+work only from the text below.
+
+Ticket $task_id drifted from its approved Version lines: the drift check found the lines below
+weakened, changed or dropped. Change only what these findings need. Keep every other line of the
+spec and every other test exactly as it is: do not reword, reorder or improve anything else.
+
+The findings:
+-----
+$findings
+-----
+
+Each card line is the requirement, from the approved Version: its first line, then its Version
+cells (how it works, version, graph reads and writes). Every detail of "how it works" (each case,
+branch, field, threshold, default, library) is part of the requirement. The old code, when a line
+has one, is reference only and may be broken: where it differs from the requirement, the
+requirement wins.
+-----
+$cards
+-----
+
+The spec rules still hold: use only the approved skeleton's names; a part of a card line another
+ticket builds names that ticket's id in out_of_scope; every card line keeps its two acceptance
+lines (`- <id>: Given ..., Then ...` and `- <id> done: ...`), and each is named in a hidden test.
+
+The ticket:
+-----
+$ticket
+-----
+
+The current spec (the whole file):
+-----
+$spec
+-----
+
+The current hidden tests (file name, then the whole file):
+-----
+$tests
+-----
+
+$rules
+
+Problems of your last answer (fix only these): $failures
+
+Answer with exactly one JSON object and nothing else:
+{"spec": "<the whole corrected spec file>", "tests": {"<file name>": "<the whole corrected file>"}}
+Give in "tests" only the test files you changed or added (a new file name starts with test_);
+the others are kept as they are. A test of a changed line must test the requirement, never the
+old wording.

@@ -561,12 +561,66 @@ def batch_fix(cfg: Config, move: moves.Move, ask: Callable[[str], str] | None = 
         agent_inbox.notify(cfg, "vp-rnd", why, "planner")
         moves.post(cfg, task, sender="planner", to="vp-rnd", kind="ask", text=why)
         return "no owner words or failing test ids: asked vp-rnd"
-    prompt = engine.render(
+    return _queue_fix(
         cfg,
-        "planner_fix",
+        move,
+        module,
+        words,
         ticket=f"(a new fix ticket: the unit suite failed after {task} merged)",
-        reason=move["text"],
-        owner_words=words,
+        first=f"{', '.join(failing)} pass again under every profile",
+        context_head="",
+        ask=ask,
+    )
+
+
+def drift_fix(cfg: Config, move: moves.Move, ask: Callable[[str], str] | None = None) -> str:
+    """Serve a ``drift_fix`` move: a merged ticket drifts from its Version lines (B-orch-051).
+
+    A new fix ticket ``<task>x<n>`` on the merged ticket's module names the drifting lines, so
+    the spec stage's drift gate, the coder and the Verifier hold it to their whole Version rows.
+    The authority is the owner's words in the move; without them vp-rnd is asked.
+    """
+    task, p = move["task"], move["payload"]
+    queue = cfg.stages[0].queue
+    slice_ticket = next((t for t in enqueue.read_tickets(queue) if t.id == task), None)
+    words = str(p.get("owner_words", "")).strip()
+    module = str(p.get("module", "")) or (slice_ticket.module if slice_ticket else "")
+    cards = [str(c) for c in p.get("cards", []) if str(c)]
+    if not words or not module or not cards:
+        why = f"{task}: a drift fix needs the owner's words, a module and the drifting lines"
+        agent_inbox.notify(cfg, "vp-rnd", why, "planner")
+        moves.post(cfg, task, sender="planner", to="vp-rnd", kind="ask", text=why)
+        return "no owner words, module or lines: asked vp-rnd"
+    lines = " ".join(cards)
+    return _queue_fix(
+        cfg,
+        move,
+        module,
+        words,
+        ticket=f"(a new fix ticket: the merged {task} drifts from its Version lines {lines})",
+        first=f"{lines}: the code does every detail of each Version line",
+        context_head=f"Version lines {lines} (the requirement): ",
+        ask=ask,
+    )
+
+
+def _queue_fix(
+    cfg: Config,
+    move: moves.Move,
+    module: str,
+    words: str,
+    *,
+    ticket: str,
+    first: str,
+    context_head: str,
+    ask: Callable[[str], str] | None,
+) -> str:
+    """Ask for a fix of a merged ticket and queue it as ``<task>x<n>`` for the ready review."""
+    task = move["task"]
+    queue = cfg.stages[0].queue
+    slice_ticket = next((t for t in enqueue.read_tickets(queue) if t.id == task), None)
+    prompt = engine.render(
+        cfg, "planner_fix", ticket=ticket, reason=move["text"], owner_words=words
     )
     try:
         fix = json.loads(
@@ -579,11 +633,8 @@ def batch_fix(cfg: Config, move: moves.Move, ask: Callable[[str], str] | None = 
             list(fix.get("renames", [])),
             words,
             touches=list(fix.get("touches", [])),
-            context=str(fix["context"]),
-            acceptance=[
-                f"{', '.join(failing)} pass again under every profile",
-                *(str(a) for a in fix["acceptance"]),
-            ],
+            context=context_head + str(fix["context"]),
+            acceptance=[first, *(str(a) for a in fix["acceptance"])],
             done=str(fix["done"]),
             pinned=sorted(set(re.findall(r"tests/[\w/.\-]+\.py", move["text"]))),
             top_caller=enqueue.part(slice_ticket.text, enqueue.TOP_CALLER) if slice_ticket else "",
@@ -598,7 +649,5 @@ def batch_fix(cfg: Config, move: moves.Move, ask: Callable[[str], str] | None = 
     _, refused = enqueue.enqueue(cfg, task_id=new_id, module=module, text=text)
     if refused:
         return "refused by the ready gate: " + "; ".join(refused)
-    state.ops_log(
-        cfg, new_id, "batch_fix", f"fix ticket for the batch failure of {task}, move {move['id']}"
-    )
+    state.ops_log(cfg, new_id, move["kind"], f"fix ticket for {task}, move {move['id']}")
     return f"{new_id}: fix ticket queued for QA's ready review"

@@ -66,7 +66,7 @@ def scope_evidence(cfg: Config, scope: str, cards: Sequence[str]) -> str | None:
     """Return the scope's card lines with their old-code evidence (None: unknown or none)."""
     try:
         ids = [c for c, v in scope_versions(cfg, scope, cards).items() if v == scope]
-        text = enqueue.card_text(cfg, " ".join(ids))[1] if ids else ""
+        text = enqueue.card_text(cfg, " ".join(ids), details=False)[1] if ids else ""
     except (OSError, KeyError):  # no Version file, or a card id of no capability file
         text = ""
     return text or None

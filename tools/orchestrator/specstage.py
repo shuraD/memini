@@ -19,6 +19,7 @@ never overwritten: an existing hold-out or spec stops the task for the owner.
 from __future__ import annotations
 
 import dataclasses
+import json
 import re
 import shlex
 import shutil
@@ -27,12 +28,14 @@ from pathlib import Path
 
 from tools.orchestrator import (
     dockerexec,
+    drift,
     engine,
     enqueue,
     gates,
     gitops,
     moves,
     pause,
+    reconcile,
     spec,
     split,
     stages,
@@ -322,7 +325,11 @@ class _Job:
         sources = {t: (self.wt / t).read_text(encoding="utf-8") for t in tests}
         if cross := spec.cross_import_problems(sources):
             return cross, tests
-        return self._test_problems(tests), tests
+        found = self._test_problems(tests)
+        if not found and self.cfg.drift.in_spec:  # B-orchestrator-051: last, it is a paid call
+            text = (self.wt / SPEC_FILE).read_text(encoding="utf-8")
+            found = drift.gate(self.cfg, self.item.task_id, self.item.title, text)
+        return found, tests
 
     def _file_problems(self) -> tuple[list[str], list[str]]:
         allow = self.cfg.qa_allow
@@ -391,7 +398,33 @@ class _Job:
         ]
         interface = str(sp.header.get("interface", ""))
         problems += split.off_skeleton(self.cfg, item.task_id, interface, sp.paths)
+        problems += self._handoff_problems(sp.header.get("out_of_scope"))
         return problems + spec.check(self.cfg, sp, item.task_id, known_ids(self.cfg))
+
+    def _handoff_problems(self, out_of_scope: object) -> list[str]:
+        """Return a problem per out_of_scope item that hands work away to no named ticket.
+
+        An item hands work away when it names a card line of this task or matches
+        ``[drift] handoff_pattern`` ("a later slice", "a new unit"); it must then name the id of
+        the ticket that builds it (B-orchestrator-051: behaviour vanished into "a later unit").
+        """
+        raw = (
+            out_of_scope if isinstance(out_of_scope, list) else str(out_of_scope or "").splitlines()
+        )
+        items = [str(i).strip().removeprefix("-").strip() for i in raw]
+        pattern, cards = self.cfg.drift.handoff_pattern, self._card_lines()
+        others = known_ids(self.cfg) - {self.item.task_id}
+        out = []
+        for text in filter(None, items):
+            names_card = any(re.search(rf"(?<![A-Za-z0-9]){c}(?!\d)", text) for c in cards)
+            if (names_card or (pattern and re.search(pattern, text))) and not any(
+                k in text for k in others
+            ):
+                out.append(
+                    f"out_of_scope hands work away to no named ticket: {text!r}; build it here "
+                    "or name the id of the ticket that builds it"
+                )
+        return out
 
     def _top_caller(self) -> str:
         """Return the task text's ``Top caller:`` part, or ``""``."""
@@ -495,3 +528,100 @@ def _cache(path: str, ignored_ok: tuple[str, ...]) -> bool:
 def _what(item_id: str) -> str:
     """Name an item in a message: a card line (``A14``) or a ticket acceptance item (``AC1``)."""
     return f"card line {item_id}" if re.fullmatch(r"[AIQT]\d+", item_id) else item_id
+
+
+class _RepairJob(_Job):
+    """Fix only the drifting lines of a sealed spec and its hidden tests: one call, no tools.
+
+    Every spec-stage check runs on the result (the drift gate included). Only an accepted result
+    sets the old spec and hold-out aside (renamed ``*.superseded-drift-<time>``, never deleted)
+    and hands the new ones on; a refused one leaves everything as it was.
+    """
+
+    def preflight(self) -> None:
+        cfg, tid = self.cfg, self.item.task_id
+        target = spec_path(cfg, self.item)
+        if not target.is_file() or not gates.has_holdout(cfg, tid):
+            raise _Stop(FAILED, f"{target} or its hold-out is missing: nothing to repair")
+        self.old_spec = target.read_text(encoding="utf-8")
+        self.old_tests = {
+            p.name: p.read_text(encoding="utf-8")
+            for p in sorted(gates.holdout_dir(cfg, tid).glob("test_*.py"))
+        }
+        self.findings = drift.gate(cfg, tid, self.item.title, self.old_spec)
+
+    def _agent(self, sources: list[str], failures: str) -> None:
+        from tools.orchestrator import planner  # noqa: PLC0415 — planner imports this module
+
+        cfg, item = self.cfg, self.item
+        if capped := pause.over_cap(cfg, self.run_dir):
+            raise _Stop(pause.NEEDS_REVIEW, capped)
+        self.calls += 1
+        prompt = engine.render(
+            cfg,
+            "drift_repair",
+            task_id=item.task_id,
+            findings="\n".join(f"- {f}" for f in self.findings),
+            cards=enqueue.card_text(cfg, item.title)[1] or "  none",
+            ticket=item.title,
+            spec=self.old_spec,
+            tests="\n".join(f"== {n}\n{t}" for n, t in self.old_tests.items()),
+            rules=engine.rules_text(cfg, self._top_caller()),
+            failures=failures,
+        )
+        answer = planner._ask(cfg, prompt, step="drift_repair")
+        found = re.findall(r"\{.*\}", answer, re.DOTALL)
+        try:
+            new = json.loads(found[0]) if found else {}
+        except json.JSONDecodeError:
+            new = {}
+        if not isinstance(new, dict) or not isinstance(new.get("spec"), str):
+            raise _Stop(REJECTED, "the drift repair gave no spec in its answer")
+        given = new.get("tests")
+        changed: dict[str, object] = given if isinstance(given, dict) else {}
+        (self.wt / SPEC_FILE).write_text(new["spec"], encoding="utf-8")
+        folder = self.wt / cfg.qa_allow[0]
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, text in {**self.old_tests, **changed}.items():
+            if re.fullmatch(r"test_\w+\.py", str(name)) and isinstance(text, str):
+                (folder / str(name)).write_text(text, encoding="utf-8")
+
+    def finish(self, result: list[str]) -> None:
+        cfg, tid = self.cfg, self.item.task_id
+        tag = f"superseded-drift-{datetime.now(UTC):%Y%m%dT%H%M%S}"
+        for old in (spec_path(cfg, self.item), gates.holdout_dir(cfg, tid)):
+            old.rename(old.with_name(f"{old.name}.{tag}"))
+        stage_queues = {s.queue for s in cfg.stages}
+        for path in reconcile.queue_files(cfg):  # the code queue gets the new spec's line
+            if path in stage_queues:
+                continue
+            lines = path.read_text(encoding="utf-8").splitlines()
+            if any(x.split(" ", 1)[0] == tid for x in lines):
+                marked = [
+                    f"# SUPERSEDED (drift repair) {x}" if x.split(" ", 1)[0] == tid else x
+                    for x in lines
+                ]
+                with state.locked(cfg.state_dir / "locks" / f"queue-{path.name}.lock"):
+                    path.write_text("\n".join(marked) + "\n", encoding="utf-8")
+        state.ops_log(cfg, tid, "drift_repaired", "; ".join(self.findings)[:1500], tag=tag)
+        super().finish(result)
+
+
+def repair(cfg: Config, stage_spec: StageSpec, task_id: str) -> bool:
+    """Repair a sealed spec that drifts (``_RepairJob``); True when it keeps its lines now."""
+    queued = {i.task_id: i for i in stages.read_stage_queue(stage_spec.queue)}
+    if task_id not in queued:
+        return False
+    if not drift.gate(
+        cfg,
+        task_id,
+        queued[task_id].title,
+        spec_path(cfg, queued[task_id]).read_text(encoding="utf-8")
+        if spec_path(cfg, queued[task_id]).is_file()
+        else "",
+    ):
+        return True  # nothing drifts (any more): the ticket may go on
+    rec = stages.StageState(cfg, stage_spec.name)
+    if rec.status(task_id) == stages.DONE:
+        rec.set(task_id, stages.RELEASED, "drift repair")
+    return run(cfg, stage_spec, task_id, _RepairJob) == 0

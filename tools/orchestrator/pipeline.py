@@ -35,6 +35,7 @@ from tools.orchestrator import (
     audit,
     config,
     dockerexec,
+    drift,
     engine,
     enqueue,
     gates,
@@ -188,10 +189,24 @@ def run_task(cfg: Config, task: Task, known_ids: Collection[str] = ()) -> Outcom
         return Outcome(task.task_id, REJECTED, str(exc))
 
 
+def _drifts(cfg: Config, task: Task) -> list[str]:
+    """Return why the task's spec drifts from its Version lines ([] off, unknown or kept)."""
+    if not cfg.drift.before_code or not cfg.stages:
+        return []
+    items = {i.task_id: i for i in stages.read_stage_queue(cfg.stages[0].queue)}
+    item = items.get(task.task_id)
+    if item is None:
+        return []
+    return drift.gate(cfg, task.task_id, item.title, task.spec.read_text(encoding="utf-8"))
+
+
 def _run_locked(cfg: Config, task: Task, sp: spec.Spec, known_ids: Collection[str]) -> Outcome:
     st = state.State(cfg)
     known = {*known_ids, *st.task_ids()}
     problems = precheck(cfg, sp, task.task_id, task.paths, known)
+    if not problems and (drifts := _drifts(cfg, task)):  # B-orchestrator-051: before any coder
+        drift.hold(cfg, task.task_id, drifts)
+        return Outcome(task.task_id, pause.WAITING, "; ".join(drifts)[:1000])
     paths = gates.normalize_paths(task.paths or sp.paths) if not problems else ()
     engines: dict[str, str] = {}
     if not problems:

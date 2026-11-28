@@ -137,6 +137,7 @@ HANDLERS: dict[str, dict[str, moves.Handler]] = {
     "planner": {
         "dispute": planner.reissue,
         "batch_failure": planner.batch_fix,
+        "drift_fix": planner.drift_fix,
         "doc_review": docfix.review,
     },
     "architect": {"ask": architect.answer, skeletonstage.KIND: skeletonstage.draft},
@@ -1205,7 +1206,14 @@ def _cmd_resume(cfg: config.Config, args: argparse.Namespace) -> int:
 
 
 def _cmd_drift_check(cfg: config.Config, args: argparse.Namespace) -> int:
-    summary = drift.run(cfg, args.tickets, workers=args.workers)
+    if args.send:  # the reports already exist: no new check is paid
+        if not args.owner_words:
+            print("drift-check --send needs --owner-words")
+            return 2
+        sent = drift.send_merged(cfg, args.owner_words, args.tickets)
+        print(f"sent to the planner: {', '.join(sent) or 'none'}")
+        return 0
+    summary = drift.run(cfg, args.tickets, workers=args.workers, merged=args.merged)
     print(summary.read_text(encoding="utf-8").splitlines()[2])
     print(f"report: {summary}")
     return 0
@@ -1221,7 +1229,9 @@ def _cmd_wait(cfg: config.Config, args: argparse.Namespace) -> int:
 
 
 def _lift(cfg: config.Config) -> list[str]:
-    """Lift the pauses a fix on main or the reset time clears; release the tickets it frees."""
+    """Repair drifting specs, lift the pauses a fix or the reset clears; release what it frees."""
+    if cfg.drift.before_code and cfg.stages and pause.paused(cfg, pause.ALL) is None:
+        drift.repair_waiting(cfg, lambda t: specstage.repair(cfg, cfg.stages[0], t))
     return pause.lift(cfg, lambda t, r, stage: _release_any(cfg, t, r, stage) == "released")
 
 
@@ -1325,6 +1335,11 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     )
     dc.add_argument("tickets", nargs="*", help="only these tickets (default: every unbuilt one)")
     dc.add_argument("--workers", type=int, default=4)
+    dc.add_argument("--merged", action="store_true", help="check the merged tickets instead")
+    dc.add_argument(
+        "--send", action="store_true", help="send the drifting merged tickets to the planner"
+    )
+    dc.add_argument("--owner-words", default="", help="the owner's words that authorise the fixes")
     wt = add("wait", "a ticket waits for a cause (ticket:<id> = until it merges), then restarts")
     wt.add_argument("task_id")
     wt.add_argument("--cause", required=True)

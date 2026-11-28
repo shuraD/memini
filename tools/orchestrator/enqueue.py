@@ -121,15 +121,51 @@ def cards(cfg: Config) -> dict[str, Card]:
     return found
 
 
-def card_text(cfg: Config, ticket_text: str) -> tuple[list[str], str]:
+def card_text(cfg: Config, ticket_text: str, *, details: bool = True) -> tuple[list[str], str]:
     """Return the ticket's card ids and the one text every agent reads for them.
 
-    The spec QA, the QA, the coder, the audit and the Verifier all get this exact text.
+    The spec QA, the QA, the coder, the audit and the Verifier all get this exact text: per
+    card, ``<id>: <card line> (old code: <evidence>)``, then (``details``) every other cell of
+    its Version row (how it works, version, graph reads and writes...) on its own indented line.
+    Owner 2026-11-27: the requirement is the Version; the old code, when there is one, is
+    reference only (B-orchestrator-051: the spec writer saw the headline only and dropped the
+    details).
     """
     known = cards(cfg)
     ids = [i for i in card_ids(ticket_text, known) if i in known]
-    lines = [f"{i}: {known[i].text} (old code: {evidence(cfg, i)})" for i in ids]
+    lines = []
+    for i in ids:
+        lines.append(f"{i}: {known[i].text} (old code: {evidence(cfg, i)})")
+        if details:
+            lines += [f"    {h}: {v}" for h, v in capability_row(cfg, i).items()]
     return ids, "\n".join(lines)
+
+
+def capability_row(cfg: Config, card_id: str) -> dict[str, str]:
+    """Return the card's Version row as {column header: cell}, without its id, text and evidence.
+
+    The columns are read by the file's own header row, so each capability file orders them
+    freely; ``{}`` when the file or the row is missing.
+    """
+    name = CAPABILITY_FILES.get(card_id[:1], "")
+    path = cfg.cards_dir.parent / "capabilities" / f"{name}.md"
+    if not name or not path.is_file():
+        return {}
+    header: list[str] = []
+    for row in path.read_text(encoding="utf-8").splitlines():
+        if not row.lstrip().startswith("|"):
+            continue
+        cells = [c.strip().replace("`", "") for c in row.strip().strip("|").split("|")]
+        if cells[0] == "#":
+            header = [h.lower() for h in cells]
+        elif header and cells[0] == card_id[1:]:
+            skip = ("#", cfg.card_column, cfg.evidence_column)
+            return {
+                h: " ".join(c.split())
+                for h, c in zip(header, cells, strict=False)
+                if c and not any(h.startswith(k) for k in skip)
+            }
+    return {}
 
 
 # an abbreviation of the capability file's evidence column: "- `E` = `src/x.py` (...)"

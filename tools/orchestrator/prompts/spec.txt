@@ -10,7 +10,12 @@ implementation exists. A coder you never meet implements the spec; your tests ar
 from that coder and decide whether the work is accepted.
 
 Card lines this task builds (the same text every agent and the Verifier reads). The spec and the
-tests must cover every one of them:
+tests must cover every one of them, every detail included:
+Each card line is the requirement, from the approved Version: its first line, then its
+Version cells (how it works, version, graph reads and writes). Every detail of "how it
+works" (each case, branch, field, threshold, default, library) is part of the requirement.
+The old code, when a line has one, is reference only and may be broken: where it differs
+from the requirement, the requirement wins.
 $cards
 
 Read first (they are copied into this checkout; read nothing else outside it):
@@ -45,8 +50,11 @@ size: <estimated lines and hours>
 <one or two sentences: where the requirement comes from (name the source file).>
 
    Rules for the spec:
-   - One small slice: about 150 lines of code or less, one or two hours. If the task is bigger,
-     write the first coherent part and say in the out_of_scope list what is left.
+   - Build every card line of the task in full, every detail of its "how it works". The size
+     (about 150 lines of code, one or two hours) is a guide, never a reason to drop a detail.
+     out_of_scope lists only what this task must not do; a part of a card line another ticket
+     builds names that ticket's id (e.g. baseline-03-08). "Later", "a separate slice" or "a
+     new unit" with no ticket id is refused (B-orchestrator-051).
    - paths lie inside $module and inside the allowed code paths (rules below).
    - Generic code only: no business names, no provider or customer names in the interface.
    - top_caller is copied exactly as shown above (the task's `Top caller:` part, or none).

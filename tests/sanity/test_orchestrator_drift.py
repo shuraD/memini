@@ -1,4 +1,4 @@
-"""Drift check: each unbuilt ticket and its spec against its capability lines (read only).
+"""Drift check: each ticket and its spec against its Version lines (B-orchestrator-051).
 
 Owner 2026-11-27: "check Drift this is important otherwise we will not built wha tis expected ot
 build , we should have capabilities that u should vladiate agaist it".
@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from tools.orchestrator import drift
@@ -16,43 +17,133 @@ from tools.orchestrator import drift
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def _setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cards: tuple[str, ...]) -> Any:
+    cfg = SimpleNamespace(state_dir=tmp_path, stages=())
+    monkeypatch.setattr(
+        drift.enqueue,
+        "card_text",
+        lambda _c, _t: (list(cards), "\n".join(f"cap {c}" for c in cards)),
+    )
+    monkeypatch.setattr(drift, "sharers", lambda _c: {"A1": ["T-1 (me)", "T-9 (Other)"]})
+    monkeypatch.setattr(drift.engine, "render", lambda _c, _n, **kw: json.dumps(kw))
+    monkeypatch.setattr(drift.state, "ops_log", lambda *_a, **_k: None)
+    return cfg
+
+
+def _answer(*rows: dict[str, str]) -> str:
+    return json.dumps({"lines": list(rows)})
+
+
 def test_every_line_gets_a_verdict_and_the_summary_lists_what_is_not_kept(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cfg = SimpleNamespace(state_dir=tmp_path)
+    cfg = _setup(tmp_path, monkeypatch, ("A1", "A2", "A3"))
     line = SimpleNamespace(ticket="T-1", cards=("A1", "A2", "A3"), name="Embed entities")
-    monkeypatch.setattr(drift, "tickets", lambda _c, _o: [(line, None)])
-    monkeypatch.setattr(drift, "capability_row", lambda _c, cid: f"baseline | x | cap {cid}")
-    monkeypatch.setattr(drift.engine, "render", lambda _c, _n, **kw: json.dumps(kw))
-    monkeypatch.setattr(drift.state, "ops_log", lambda *_a, **_k: None)
+    monkeypatch.setattr(drift, "tickets", lambda _c, _o, merged=False: [(line, None)])
     prompts: list[str] = []
 
     def ask(prompt: str) -> str:
         prompts.append(prompt)
-        return json.dumps(
-            {
-                "lines": [
-                    {"id": "A1", "verdict": "kept"},
-                    {"id": "A2", "verdict": "weakened", "spec_says": "two vectors", "why": "x"},
-                ]
-            }
+        return _answer(
+            {"id": "A1", "verdict": "kept"},
+            {"id": "A2", "verdict": "weakened", "spec_says": "two vectors", "why": "x"},
         )
 
-    summary = drift.run(cfg, ask=ask, workers=1)
-    text = summary.read_text()
+    text = drift.run(cfg, ask=ask, workers=1).read_text()
     assert "cap A2" in prompts[0] and "not written one yet" in prompts[0]
+    assert "T-9 (Other)" in prompts[0] and "T-1 (me)" not in prompts[0]  # the sharing tickets
     assert "| T-1 | A2 | weakened | two vectors |" in text
     assert "| T-1 | A3 | unanswered |" in text  # a line the agent skipped is never "kept"
     assert "| T-1 | A1 |" not in text
-    report = json.loads((tmp_path / "drift" / "T-1.json").read_text())
-    assert [r["verdict"] for r in report["lines"]] == ["kept", "weakened"]
 
 
-def test_the_capability_row_is_read_whole_from_its_area_file(tmp_path: Path) -> None:
-    caps = tmp_path / "capabilities"
-    caps.mkdir()
-    (tmp_path / "squads").mkdir()
-    (caps / "archrag.md").write_text("| 7 | baseline | tag | does x | how x works | `a.py:f` |\n")
-    cfg = SimpleNamespace(cards_dir=tmp_path / "squads")
-    assert drift.capability_row(cfg, "A7") == "baseline | tag | does x | how x works | `a.py:f`"
-    assert drift.capability_row(cfg, "A8") == ""
+def test_the_gate_refuses_a_drifting_spec_and_asks_once_per_spec(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = _setup(tmp_path, monkeypatch, ("A1",))
+    calls: list[str] = []
+
+    def ask(prompt: str) -> str:
+        calls.append(prompt)
+        return _answer({"id": "A1", "verdict": "changed", "capability_says": "off by default"})
+
+    found = drift.gate(cfg, "T-1", "ticket A1", "spec v1", ask)
+    assert found and "A1 changed" in found[0] and "off by default" in found[0]
+    assert drift.REASON in found[0]  # the [pause.causes] drift:spec pattern
+    assert drift.gate(cfg, "T-1", "ticket A1", "spec v1", ask) == found
+    assert len(calls) == 1  # the same spec is not asked (paid) again
+    drift.gate(
+        cfg, "T-1", "ticket A1", "spec v2", lambda _p: _answer({"id": "A1", "verdict": "kept"})
+    )
+    assert drift.gate(cfg, "T-1", "ticket A1", "spec v2", ask) == []
+
+
+def test_a_ticket_with_no_card_line_has_nothing_to_drift_from(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = _setup(tmp_path, monkeypatch, ())
+    assert drift.gate(cfg, "T-1", "no cards", "spec", lambda _p: pytest.fail("asked")) == []
+
+
+def test_a_waiting_ticket_is_repaired_once_per_sealed_spec_and_its_cause_cleared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = _setup(tmp_path, monkeypatch, ("A1",))
+    waiting = ["T-1", "T-2"]
+    cleared: list[str] = []
+    monkeypatch.setattr(
+        drift.pause, "waiting_for", lambda _c, kind: waiting if kind == "drift" else []
+    )
+    monkeypatch.setattr(drift.pause, "clear", lambda _c, cause: cleared.append(cause))
+    tried: list[str] = []
+
+    def repair(tid: str) -> bool:
+        tried.append(tid)
+        return tid == "T-1"
+
+    assert drift.repair_waiting(cfg, repair) == ["T-1"]
+    assert cleared == ["drift:T-1"]
+    assert drift.repair_waiting(cfg, repair) == []  # the same sealed specs: never paid again
+    assert tried == ["T-1", "T-2"]
+
+
+def test_a_drifting_merged_ticket_goes_to_the_planner_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = _setup(tmp_path, monkeypatch, ("A1",))
+    line = SimpleNamespace(ticket="T-1", cards=("A1",), name="x")
+    ticket = SimpleNamespace(module="src/memini/core/x.py")
+    monkeypatch.setattr(drift, "tickets", lambda _c, _o, merged=False: [(line, ticket)])
+    (tmp_path / "drift").mkdir()
+    report = {"ticket": "T-1", "cards": ["A1"], "lines": [{"id": "A1", "verdict": "dropped"}]}
+    (tmp_path / "drift" / "T-1.json").write_text(json.dumps(report))
+    posted: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        drift.moves,
+        "post_once",
+        lambda _c, task, **kw: posted.append({"task": task, **kw}) or "MV-1",
+    )
+    assert drift.send_merged(cfg, "owner words") == ["T-1"]
+    assert posted[0]["kind"] == "drift_fix" and posted[0]["to"] == "planner"
+    assert posted[0]["cards"] == ["A1"] and posted[0]["owner_words"] == "owner words"
+
+
+def test_out_of_scope_may_hand_work_away_only_to_a_named_ticket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tools.orchestrator import specstage  # noqa: PLC0415
+
+    job = object.__new__(specstage._Job)
+    job.cfg = SimpleNamespace(drift=SimpleNamespace(handoff_pattern=r"(?i)\blater (slice|unit)"))
+    job.item = SimpleNamespace(task_id="T-1")
+    monkeypatch.setattr(specstage, "known_ids", lambda _c: {"T-1", "T-2"})
+    monkeypatch.setattr(job, "_card_lines", lambda: ["A22"])
+    out_of_scope = (
+        "- A22 parent-child strategy\n"  # names this ticket's line, no ticket: refused
+        "- the relation writer: a later unit\n"  # a hand-off, no ticket: refused
+        "- A22 relation edges, built by T-2\n"  # named: kept
+        "- never deletes a node\n"  # a plain must-not: kept
+    )
+    found = job._handoff_problems(out_of_scope)
+    assert len(found) == 2
+    assert "parent-child" in found[0] and "later unit" in found[1]

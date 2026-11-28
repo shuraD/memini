@@ -322,6 +322,20 @@ def _merged(cfg: Config, cid: str) -> bool:
     return kind == TICKET and bool(ref) and state.State(cfg).is_merged(ref)
 
 
+def waiting_for(cfg: Config, kind: str) -> list[str]:
+    """Return the tickets waiting for their own ``<kind>:<ticket>`` cause."""
+    data = _read(cfg)
+    return [t for t, e in data["waiting"].items() if f"{kind}:{t}" in e["causes"]]
+
+
+def clear(cfg: Config, cause: str) -> None:
+    """Count ``cause`` as cleared: the next lift releases the tickets that wait only for it."""
+    with _lock(cfg):
+        data = _read(cfg)
+        data["cleared"] = sorted({*data["cleared"], cause})
+        _write(cfg, data)
+
+
 def wait(cfg: Config, task_id: str, cause: str, stage: str = CODE_STAGE) -> None:
     """Make ``task_id`` wait for ``cause`` (``ticket:<id>``: until that ticket merges)."""
     with _lock(cfg):

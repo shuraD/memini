@@ -71,14 +71,22 @@ def _run_spec(
 def test_card_text_returns_the_ids_and_one_line_per_card_with_old_code_evidence(
     env: dict[str, Any],
 ) -> None:
-    """The text every agent reads: `A1: <card line> (old code: <evidence>)`, one per card."""
+    """The text every agent reads: `A1: <card line> (old code: <evidence>)`, then its Version
+    cells (B-orchestrator-051: the details are the requirement); a line with no row has none."""
     cfg = _cfg(env, **_cards(env))
     ids, text = enqueue.card_text(cfg, "Build A1 and A2 now")
     assert ids == ["A1", "A2"]
     assert text.splitlines() == [
         "A1: The store writes a node. (old code: old/store.py:write L10-20)",
+        "    version: baseline",
+        "    id: x",
+        "    how: h",
+        "    graph: W",
         "A2: The store deletes a node. (old code: )",
     ]
+    assert enqueue.card_text(cfg, "A1", details=False)[1] == (
+        "A1: The store writes a node. (old code: old/store.py:write L10-20)"
+    )
 
 
 def test_card_text_skips_unknown_and_non_baseline_ids_and_is_empty_without_cards(
@@ -97,7 +105,7 @@ def test_card_text_expands_a_range_to_the_known_lines_only(
     cfg = _cfg(env, **_cards(env))
     ids, text = enqueue.card_text(cfg, "A1 to A12")
     assert ids == ["A1", "A2", "A3", "A12"]
-    assert len(text.splitlines()) == 4
+    assert len([x for x in text.splitlines() if not x.startswith(" ")]) == 4  # card lines
 
 
 # ------------------------------------------------------------------------------ spec lines

@@ -133,6 +133,9 @@ def _cfg(env: dict[str, Any], **extra: Any) -> config.Config:
         "profiles": {"defaults": {"env": {}}},
         "local_coder_engines": ["fake"],
         "executor": "local",
+        # the drift gate asks the audit engine: the fakes answer in order, so the flow tests run
+        # without it (tests/sanity/test_orchestrator_drift.py tests it)
+        "drift": {"in_spec": False, "before_code": False},
     }
     over.update(extra)
     return config.load_config(env["repo"], overrides=over, env={})

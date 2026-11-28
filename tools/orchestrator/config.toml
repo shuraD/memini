@@ -811,6 +811,15 @@ workers = 1
 # on main with "<fix_trailer>: <id>" (or `resume`) lifts a pause and releases the waiting tickets
 # it frees, at most max_restarts times each. A ticket stops (needs_review) once its agent runs
 # since its last release cost max_ticket_usd or number max_agent_runs.
+[drift]
+# owner 2026-11-27: "we should have capabilities that u should vladiate agaist it". A spec that
+# weakens, changes or drops a Version line goes back to the spec writer (in_spec) or to the repair
+# step (before_code) before any coder runs (B-orchestrator-051).
+in_spec = true
+before_code = true
+# an out_of_scope item that hands work away must name the ticket id that builds it
+handoff_pattern = '(?i)\b(later|separate|another|follow-?up|future|next|new) (slice|unit|ticket|task|step|pass|work)|\b(left|deferred|postponed)\b'
+
 [pause]
 repeat = 3
 scope = "all"
@@ -832,3 +841,4 @@ max_agent_runs = 10
 "engine:down" = 'engine \S+ did not run'
 "rebase:main" = 'does not rebase cleanly'
 "cap:ticket" = 'ticket cap reached'
+"drift:spec" = 'spec drifts from its Version lines'
