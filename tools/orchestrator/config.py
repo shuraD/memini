@@ -408,9 +408,11 @@ class Config:
     # columns that hold a card's text and its old-code evidence (the doc fix writes them)
     card_column: str = "capability"
     evidence_column: str = "evidence"
+    details_column: str = "how it works"  # the Version cell that says how a line works
     # a table with no header row: the split-row cells (the first cell after the leading bar is 1)
     card_column_index: int = 4
     evidence_column_index: int = 6
+    details_column_index: int = 5
     graph_name_paths: tuple[str, ...] = ()
     docstring_paths: tuple[str, ...] = ()
     nonproduction_patterns: tuple[str, ...] = ()
@@ -1146,6 +1148,8 @@ def load_config(
         doc_fix_history=paths["state_dir"] / str(raw.get("doc_fix_history", "doc-fix-history")),
         card_column=str(raw.get("card_column", "capability")),
         evidence_column=str(raw.get("evidence_column", "evidence")),
+        details_column=str(raw.get("details_column", "how it works")),
+        details_column_index=int(raw.get("details_column_index", 5)),
         card_column_index=int(raw.get("card_column_index", 4)),
         evidence_column_index=int(raw.get("evidence_column_index", 6)),
         qa_gate_checks={

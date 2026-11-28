@@ -148,7 +148,9 @@ def _rewrite(path: Path, key: str, edits: dict[int, str]) -> bool:
     return True
 
 
-def _table_edits(cfg: Config, table: Path, text: str, evidence: str) -> dict[int, str]:
+def _table_edits(
+    cfg: Config, table: Path, text: str, evidence: str, details: str = ""
+) -> dict[int, str]:
     """Return the cell edits (split index -> value) of a capability table, found by header name.
 
     The header is the row whose first cell is ``#``; its cell names ``cfg.card_column`` and
@@ -161,6 +163,7 @@ def _table_edits(cfg: Config, table: Path, text: str, evidence: str) -> dict[int
             wanted = {
                 cfg.card_column: text,
                 **({cfg.evidence_column: f"`{evidence}`"} if evidence else {}),
+                **({cfg.details_column: details} if details else {}),
             }
             edits = {}
             for name, value in wanted.items():
@@ -172,10 +175,11 @@ def _table_edits(cfg: Config, table: Path, text: str, evidence: str) -> dict[int
     return {  # no header row: the configured positions
         cfg.card_column_index: text,
         **({cfg.evidence_column_index: f"`{evidence}`"} if evidence else {}),
+        **({cfg.details_column_index: details} if details else {}),
     }
 
 
-def apply(cfg: Config, card: str, text: str, evidence: str = "") -> list[Path]:
+def apply(cfg: Config, card: str, text: str, evidence: str = "", details: str = "") -> list[Path]:
     """Set the card's text (and old-code evidence) in every document row; return files changed.
 
     The squad card and ``VERSIONS.md`` hold the text in column 2; the capability table of the
@@ -191,15 +195,25 @@ def apply(cfg: Config, card: str, text: str, evidence: str = "") -> list[Path]:
         if _rewrite(p, card, {2: text})
     ]
     table = docs / "capabilities" / f"{enqueue.CAPABILITY_FILES[card[0]]}.md"
-    if table.exists() and _rewrite(table, card[1:], _table_edits(cfg, table, text, evidence)):
+    if table.exists() and _rewrite(
+        table, card[1:], _table_edits(cfg, table, text, evidence, details)
+    ):
         changed.append(table)
     return changed
 
 
 def post(
-    cfg: Config, task: str, *, sender: str, card: str, text: str, why: str, evidence: str = ""
+    cfg: Config,
+    task: str,
+    *,
+    sender: str,
+    card: str,
+    text: str,
+    why: str,
+    evidence: str = "",
+    details: str = "",
 ) -> str:
-    """Send the proposed text of ``card`` to the Planner (nothing is edited)."""
+    """Send the proposed text of ``card`` (and its ``details`` cell) to the Planner (no edit)."""
     if card not in enqueue.cards(cfg):
         msg = f"{card} is not a baseline card line"
         raise ValueError(msg)
@@ -207,7 +221,8 @@ def post(
     return moves.post(
         cfg, task, sender=sender, to="planner", kind="doc_review",
         text=f'{card}: {why} Proposed: "{text}"', card=card, new_text=text, old_text=old,
-        evidence=evidence, cites=[int(n) for n in re.findall(r"\bL(\d+)\b", why)],
+        evidence=evidence, details=details,
+        cites=[int(n) for n in re.findall(r"\bL(\d+)\b", why)],
     )  # fmt: skip
 
 
@@ -218,7 +233,7 @@ def apply_logged(cfg: Config, move: moves.Move) -> str:
     a difference left between the documents goes to the owner inbox and is not approved.
     """
     p = move["payload"]
-    changed = apply(cfg, p["card"], p["new_text"], p["evidence"])
+    changed = apply(cfg, p["card"], p["new_text"], p["evidence"], str(p.get("details", "")))
     state.ops_log(
         cfg,
         move["task"],
@@ -293,6 +308,6 @@ def review(cfg: Config, move: moves.Move) -> str:
         cfg, move["task"], sender="planner", to="vp-rnd", kind="doc_review",
         text=f"{move['text']} Places to update: {'; '.join(found)}.",
         card=p["card"], new_text=p["new_text"], old_text=p["old_text"],
-        evidence=p["evidence"], cites=p["cites"],
+        evidence=p["evidence"], details=p.get("details", ""), cites=p["cites"],
     )  # fmt: skip
     return json.dumps({"approved": True, "reason": ""})

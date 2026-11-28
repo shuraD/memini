@@ -449,6 +449,7 @@ def _cmd_doc_fix(cfg: config.Config, args: argparse.Namespace) -> int:
         text=args.text,
         why=args.why,
         evidence=args.evidence,
+        details=args.details,
     )
     print(f"{args.card}: proposed to the planner as {move_id}; no document was edited")
     return 0
@@ -1410,6 +1411,7 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     df.add_argument("--text", required=True, help="the corrected card text")
     df.add_argument("--why", required=True, help="what the spec says and the card does not")
     df.add_argument("--evidence", default="", help="the old-code evidence column, if it changes")
+    df.add_argument("--details", default="", help="the Version's how-it-works cell, if it changes")
     df.add_argument("--from", dest="sender", default="devops")
     add("doc-drift", "list cards whose text differs between a squad card and VERSIONS.md")
     sk = add("skeleton-check", "check a version's skeleton document against its cards (and code)")

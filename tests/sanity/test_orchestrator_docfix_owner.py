@@ -111,3 +111,15 @@ def test_vp_rnd_still_applies_a_light_fix(cfg: config.Config) -> None:
     assert answer["approved"] is True
     assert all(NEW in p.read_text() for p in _files(cfg))
     assert docfix.drift(cfg) == []
+
+
+def test_owner_fix_can_set_the_how_it_works_cell_too(cfg: config.Config) -> None:
+    """Rule (owner 2026-11-28, one source of truth): a decision changes the Version's details."""
+    docfix.post(
+        cfg, "GR-10", sender=cfg.owner_role, card="A75", text=NEW, why="my words",
+        details="always two vectors",
+    )  # fmt: skip
+    answer = json.loads(docfix.review(cfg, moves.open_for(cfg, "planner")[0]))
+    assert answer["approved"] is True
+    row = (cfg.cards_dir.parent / "capabilities" / "archrag.md").read_text()
+    assert "| always two vectors |" in row and "behaviour" not in row
