@@ -36,7 +36,11 @@ COLUMNS = (
     "Writes",
     "Note",
 )
-ESSENTIALS = ("id", "file", "name", "signature")  # compared as text; cards, top, used as sets
+COLUMN_KEYS = ("id", "file", "name", "signature", "cards", "top", "used", "reads", "writes", "note")
+LIST_PROPS = ("libraries", "top_callers", "reads", "writes")  # Function properties that are lists
+SET_PROPS = (  # the Function properties plan-set may change (id and file carry relationships)
+    "name", "signature", "description", "type", "origin", "origin_path", *LIST_PROPS,
+)  # fmt: skip
 VERSION_COLS = 4  # id, what, squad, status
 _NONE = {"", "-"}
 _ORIGIN = re.compile(r"\b(PORT|REUSE|NEW)\b(?:\s+([^\s;,)]+))?")
@@ -170,8 +174,8 @@ def cypher(name: str) -> str:
         return f"UNWIND $rows AS r MERGE (n:{name} {{{KEY[name]}: r.{KEY[name]}}}) SET n += r"
     a, b = _ENDS[name]
     return (
-        f"UNWIND $rows AS r MATCH (a:{a} {{{KEY[a]}: r.a}}) MATCH (b:{b} {{{KEY[b]}: r.b}}) "
-        f"MERGE (a)-[:{name}]->(b)"
+        f"UNWIND $rows AS x MATCH (a:{a} {{{KEY[a]}: x.a}}) MATCH (b:{b} {{{KEY[b]}: x.b}}) "
+        f"MERGE (a)-[r:{name}]->(b) SET r.pos = x.pos"  # pos: the cell order of the skeleton
     )
 
 
@@ -195,7 +199,11 @@ def load(driver: Any, data: Mapping[str, list[Any]]) -> dict[str, int]:
     sent = {}
     with driver.session() as s:
         for name in (*KEY, *_ENDS):
-            rows = data[name] if name in KEY else [{"a": a, "b": b} for a, b in data[name]]
+            rows = (
+                data[name]
+                if name in KEY
+                else [{"a": a, "b": b, "pos": i} for i, (a, b) in enumerate(data[name])]
+            )
             s.run(cypher(name), rows=rows)
             sent[name] = len(rows)
     return sent
@@ -244,10 +252,6 @@ def counts(driver: Any) -> list[str]:
     return n + e
 
 
-def _cell(xs: Iterable[str]) -> str:
-    return ", ".join(sorted(xs)) or "-"
-
-
 def _join(xs: Iterable[str]) -> str:
     return ", ".join(xs) or "-"
 
@@ -256,58 +260,100 @@ def _esc(text: str) -> str:
     return text.replace("|", "\\|")
 
 
-def export(driver: Any, out: Path, source: Path) -> list[str]:
-    """Write the function table from the graph to ``out``; compare it with ``source``."""
+def graph_rows(driver: Any) -> list[dict[str, str]]:
+    """Return the Function rows of the graph, as the skeleton's cells (list cells in cell order)."""
     with driver.session() as s:
         fns = [dict(r["f"]) for r in s.run(f"MATCH (f:{FUNCTION}) RETURN f")]
-        serves: dict[str, list[str]] = {}
-        for r in s.run(f"MATCH (f:{FUNCTION})-[:{SERVES}]->(v) RETURN f.id AS f, v.id AS v"):
-            serves.setdefault(r["f"], []).append(r["v"])
-        calls = [
-            (r["a"], r["b"])
-            for r in s.run(
-                f"MATCH (a:{FUNCTION})-[:{CALLS}]->(b:{FUNCTION}) RETURN a.id AS a, b.id AS b"
+        ends = {
+            name: sorted(
+                s.run(
+                    f"MATCH (a:{FUNCTION})-[r:{name}]->(b) RETURN a.id AS a, b.id AS b, r.pos AS p"
+                ),
+                key=lambda r: (r["p"] is None, r["p"]),
             )
-        ]
-    used: dict[str, list[str]] = {}
-    for a, b in calls:
-        used.setdefault(b, []).append(a)
-    lines = ["## Function rows", "", "| " + " | ".join(COLUMNS) + " |", "|" + "---|" * len(COLUMNS)]
-    for f in sorted(fns, key=lambda f: f["id"]):
-        i = f["id"]
-        cells = [
-            i,
-            f["file"],
-            f["name"],
-            f["signature"],
-            _cell(serves.get(i, [])),
-            _join(f["top_callers"]),
-            _cell(used.get(i, [])),
-            _join(f["reads"]),
-            _join(f["writes"]),
-            f["description"],
-        ]
-        lines.append("| " + " | ".join(_esc(c) for c in cells) + " |")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-    def view(rows: list[dict[str, Any]]) -> dict[str, tuple[Any, ...]]:
-        return {
-            r["id"]: (
-                *(r[k] for k in ESSENTIALS[1:]),
-                *(frozenset(_items(r[k])) for k in ("cards", "top", "used", "reads", "writes")),
-            )
-            for r in rows
+            for name in (SERVES, CALLS)
         }
-
-    a, b = (
-        view(function_rows(source.read_text(encoding="utf-8"))),
-        view(function_rows(out.read_text(encoding="utf-8"))),
-    )
-    same = sum(a[k] == b[k] for k in a.keys() & b.keys())
-    differ = sorted(k for k in a.keys() & b.keys() if a[k] != b[k])
+    cards: dict[str, list[str]] = {}
+    used: dict[str, list[str]] = {}
+    for r in ends[SERVES]:
+        cards.setdefault(r["a"], []).append(r["b"])
+    for r in ends[CALLS]:
+        used.setdefault(r["b"], []).append(r["a"])
     return [
-        f"export {out}: equal {same}, differ {len(differ)}, "
-        f"only in skeleton {len(a.keys() - b.keys())}, only in graph {len(b.keys() - a.keys())}",
-        *([f"differ (up to 20): {', '.join(differ[:20])}"] if differ else []),
+        dict(zip(COLUMN_KEYS, (
+            f["id"], f["file"], f["name"], f["signature"], _join(cards.get(f["id"], [])),
+            _join(f["top_callers"]), _join(used.get(f["id"], [])),
+            _join(f["reads"]), _join(f["writes"]), f["description"],
+        ), strict=True))
+        for f in fns
+    ]  # fmt: skip
+
+
+def rewrite(text: str, rows: list[dict[str, str]]) -> tuple[str, list[str]]:
+    """Return the skeleton text with only the "## Function rows" table rows regenerated.
+
+    Every other line stays as it was. A row only the skeleton has is kept and reported; a row only
+    the graph has is added after the last row of the section and reported.
+    """
+    want = {r["id"]: r for r in rows}
+    out: list[str] = []
+    seen: set[str] = set()
+    inside, last = False, 0
+    for line in text.split("\n"):
+        if line.startswith("## "):
+            if inside and want.keys() - seen:  # the section ends: add the graph-only rows
+                out[last + 1 : last + 1] = [_row(want[i]) for i in sorted(want.keys() - seen)]
+            inside = line.startswith("## Function rows")
+        cells = table_cells(line) if inside and line.startswith("|") else []
+        if len(cells) == len(COLUMN_KEYS) and cells[0] in want:
+            seen.add(cells[0])
+            line = _row(want[cells[0]])  # noqa: PLW2901
+        if inside and len(cells) == len(COLUMN_KEYS):
+            last = len(out)
+        out.append(line)
+    old = {r["id"] for r in function_rows(text)}
+    notes = [f"only in the skeleton (kept): {', '.join(sorted(old - want.keys())) or 'none'}"]
+    notes.append(f"only in the graph (added): {', '.join(sorted(want.keys() - old)) or 'none'}")
+    return "\n".join(out), notes
+
+
+def _row(r: dict[str, str]) -> str:
+    return "| " + " | ".join(_esc(r[k]) for k in COLUMN_KEYS) + " |"
+
+
+def _flat(text: str) -> list[str]:
+    return [re.sub(r"\s*\|\s*", "|", x.strip()) for x in text.split("\n")]
+
+
+def export(driver: Any, skeleton: Path, out: Path) -> list[str]:
+    """Write a copy of ``skeleton`` with its function rows regenerated from the graph; compare."""
+    text = skeleton.read_text(encoding="utf-8")
+    new, notes = rewrite(text, graph_rows(driver))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(new, encoding="utf-8")
+    differ = [
+        i + 1 for i, (a, b) in enumerate(zip(_flat(text), _flat(new), strict=False)) if a != b
     ]
+    same_rows = function_rows(text) == function_rows(new)
+    first = f" (first: {', '.join(map(str, differ[:10]))})" if differ else ""
+    return [
+        f"export {out}: function rows equal {same_rows}; lines differing (cell whitespace "
+        f"ignored) {len(differ)}{first}",
+        *notes,
+    ]  # fmt: skip
+
+
+def set_property(driver: Any, fid: str, prop: str, value: str, words: str) -> tuple[Any, Any]:
+    """Set one property of one Function; return (old, new). Refused without owner words."""
+    if not words.strip():
+        raise SystemExit("plan-set: --owner-words is required")
+    if prop not in SET_PROPS:
+        raise SystemExit(f"plan-set: unknown property {prop!r}; one of {', '.join(SET_PROPS)}")
+    new: Any = _items(value) if prop in LIST_PROPS else value
+    with driver.session() as s:
+        found = s.run(f"MATCH (f:{FUNCTION} {{id: $id}}) RETURN f[$p] AS old", id=fid, p=prop)
+        rows = list(found)
+        if not rows:
+            raise SystemExit(f"plan-set: no function {fid!r}")
+        s.run(f"MATCH (f:{FUNCTION} {{id: $id}}) SET f[$p] = $v", id=fid, p=prop, v=new)
+    return rows[0]["old"], new

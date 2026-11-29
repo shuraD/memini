@@ -70,7 +70,7 @@ def test_parse_builds_the_nodes_and_relationships(tmp_path: Path) -> None:
     assert [t["id"] for t in d["Test"]] == ["t-01/test_x.py"]
     assert d["Test"][0]["title"] == "Run works."
     assert d["TESTS"] == [("t-01/test_x.py", "X1"), ("t-01/test_x.py", "X2")]
-    assert "MERGE (a)-[:CALLS]->(b)" in plangraph.cypher("CALLS")
+    assert "MERGE (a)-[r:CALLS]->(b)" in plangraph.cypher("CALLS")
 
 
 def test_the_guard_refuses_an_unset_uri_and_the_dev_database(
@@ -85,3 +85,21 @@ def test_the_guard_refuses_an_unset_uri_and_the_dev_database(
         plangraph.connect({"PLAN_NEO4J_URI": "x://h", "NEO4J_URI": "x://h"}, stores)
     plangraph.connect({"PLAN_NEO4J_URI": "x://p", "NEO4J_URI": "x://h"}, stores)
     assert made == ["x://p"]
+
+
+def test_rewrite_regenerates_only_the_function_rows() -> None:
+    row = "| X1 | f.py | run | def run() | A1, A2 | a:run | - | - | - | note |"
+    x9 = "| X9 | g.py | z | def z() | - | - | - | - | - | n |"
+    text = f"# T\n\n## Function rows\n\n{HEAD}\n|---|---|\n{row}\n{x9}\n\n## Flows\n\n{row}\n"
+    rows = [
+        dict(zip(plangraph.COLUMN_KEYS, c, strict=True))
+        for c in (
+            ["X1", "f.py", "run", "def run()", "A2, A1", "a:run", "-", "-", "-", "note"],
+            ["X2", "h.py", "new", "def new()", "-", "-", "-", "-", "-", "m"],
+        )
+    ]
+    new, notes = plangraph.rewrite(text, rows)
+    assert "| X1 | f.py | run | def run() | A2, A1 | a:run | - | - | - | note |" in new
+    assert new.count(row) == 1 and new.endswith(f"## Flows\n\n{row}\n")  # the Flows copy is kept
+    assert "| X9 |" in new and "| X2 |" in new
+    assert "only in the skeleton (kept): X9" in notes[0] and "(added): X2" in notes[1]

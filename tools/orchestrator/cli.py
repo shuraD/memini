@@ -412,13 +412,21 @@ def _cmd_plan_check(cfg: config.Config, args: argparse.Namespace) -> int:
 
 
 def _cmd_plan_export(cfg: config.Config, args: argparse.Namespace) -> int:
-    """Write the skeleton's function table from the plan graph and compare it with the file."""
-    src = cfg.skeleton.dir / cfg.skeleton.documents["skeleton"].format(scope="baseline")
-    print(
-        "\n".join(
-            plangraph.export(plangraph.connect(os.environ, cfg.inventory.stores), args.out, src)
-        )
-    )
+    """Write a copy of a skeleton whose function rows come from the plan graph; compare it."""
+    driver = plangraph.connect(os.environ, cfg.inventory.stores)
+    print("\n".join(plangraph.export(driver, args.skeleton, args.out)))
+    return 0
+
+
+def _cmd_plan_set(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Set one property of one Function in the plan graph and record the owner's words."""
+    driver = plangraph.connect(os.environ, cfg.inventory.stores)
+    old, new = plangraph.set_property(driver, args.id, args.property, args.value, args.owner_words)
+    state.ops_log(
+        cfg, "plan-graph", "plan_set", args.owner_words,
+        id=args.id, property=args.property, old=old, new=new, words=args.owner_words,
+    )  # fmt: skip
+    print(f"plan-set {args.id}.{args.property}: {old!r} -> {new!r}")
     return 0
 
 
@@ -1573,7 +1581,13 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     add("plan-import", "the plan graph (proof): import the baseline into the plan database")
     add("plan-check", "the plan graph: four gap checks (read only)")
     pe = add("plan-export", "the plan graph: write the skeleton's function table from the graph")
+    pe.add_argument("--skeleton", type=Path, required=True, help="the skeleton file to copy")
     pe.add_argument("--out", type=Path, required=True)
+    ps = add("plan-set", "the plan graph: set one property of one function (owner words required)")
+    ps.add_argument("id")
+    ps.add_argument("property")
+    ps.add_argument("value")
+    ps.add_argument("--owner-words", default="", help="the owner's words for the change")
     spl = add("split", "the Planner: cut the approved skeleton into flows, squads and tickets")
     spl.add_argument("--version", required=True, help="a version section of the Version file")
     spa = add("split-approve", "record the owner's approval of a version's split")
@@ -1718,6 +1732,7 @@ _COMMANDS = {
     "plan-import": _cmd_plan_import,
     "plan-check": _cmd_plan_check,
     "plan-export": _cmd_plan_export,
+    "plan-set": _cmd_plan_set,
     "split": _cmd_split,
     "split-approve": _cmd_split_approve,
     "ready": _cmd_ready,
