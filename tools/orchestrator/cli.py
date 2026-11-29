@@ -1377,11 +1377,10 @@ def _release_any(cfg: config.Config, task_id: str, reason: str, stage: str) -> s
             item = next(
                 (i for i in stages.read_stage_queue(spec_stage.queue) if i.task_id == task_id), None
             )
-            if item is not None and specstage.spec_path(cfg, item).is_file():
-                # B-055: a sealed spec is never written again: the spec writer would refuse it,
-                # so the ticket waits instead of a run that cannot work
-                rec.set(task_id, pause.WAITING, "the spec is sealed: not written again")
-                return "waits (its spec is sealed)"
+            if item is not None and planner.keep_sealed(
+                cfg, task_id, item.module, enqueue.part(item.title, enqueue.SQUAD), reason
+            ):
+                return "released"  # B-072: a sealed spec is never rewritten: it goes to code as is
             rec.set(task_id, stages.RELEASED, reason)
             _set_aside(cfg, task_id)
             pause.reset_cap(cfg, cfg.state_dir / "runs" / f"{task_id}.{stage}")

@@ -50,6 +50,7 @@ TICKET_COLS = {
 LIST_PROPS = ("libraries", "top_callers", "reads", "writes")  # Function properties that are lists
 SET_PROPS = (  # the Function properties plan-set may change (id and file carry relationships)
     "name", "signature", "description", "type", "origin", "origin_path", *LIST_PROPS,
+    "criteria", "dod",
 )  # fmt: skip
 VERSION_COLS = 4  # id, what, squad, status
 _NONE = {"", "-"}
@@ -498,6 +499,8 @@ def set_property(driver: Any, fid: str, prop: str, value: str, words: str) -> tu
     if prop not in SET_PROPS:
         raise SystemExit(f"plan-set: unknown property {prop!r}; one of {', '.join(SET_PROPS)}")
     new: Any = _items(value) if prop in LIST_PROPS else value
+    if prop == "criteria":  # one per line: a criterion holds commas
+        new = [c.strip() for c in value.splitlines() if c.strip()]
     with driver.session() as s:
         found = s.run(f"MATCH (f:{FUNCTION} {{id: $id}}) RETURN f[$p] AS old", id=fid, p=prop)
         rows = list(found)
