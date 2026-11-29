@@ -117,6 +117,9 @@ def parse(cfg: Config, version: str = "baseline") -> dict[str, list[Any]]:
                 "description": r["note"],
                 "type": "top_caller" if key in tops else "function",
                 "libraries": libs,
+                "top_callers": _items(r["top"]),
+                "reads": _items(r["reads"]),
+                "writes": _items(r["writes"]),
                 "origin": o[1] if o else "",
                 "origin_path": (o[2] or "").rstrip(".`") if o else "",
             }
@@ -245,6 +248,10 @@ def _cell(xs: Iterable[str]) -> str:
     return ", ".join(sorted(xs)) or "-"
 
 
+def _join(xs: Iterable[str]) -> str:
+    return ", ".join(xs) or "-"
+
+
 def _esc(text: str) -> str:
     return text.replace("|", "\\|")
 
@@ -263,20 +270,8 @@ def export(driver: Any, out: Path, source: Path) -> list[str]:
             )
         ]
     used: dict[str, list[str]] = {}
-    below: dict[str, list[str]] = {}
     for a, b in calls:
         used.setdefault(b, []).append(a)
-        below.setdefault(a, []).append(b)
-    name = {f["id"]: f"{_module(f['file'])}:{f['name']}" for f in fns}
-    top: dict[str, set[str]] = {f["id"]: set() for f in fns}
-    for f in (f for f in fns if f["type"] == "top_caller"):
-        seen, todo = set(), [f["id"]]
-        while todo:
-            x = todo.pop()
-            if x not in seen:
-                seen.add(x)
-                top[x].add(name[f["id"]])
-                todo += below.get(x, [])
     lines = ["## Function rows", "", "| " + " | ".join(COLUMNS) + " |", "|" + "---|" * len(COLUMNS)]
     for f in sorted(fns, key=lambda f: f["id"]):
         i = f["id"]
@@ -286,10 +281,10 @@ def export(driver: Any, out: Path, source: Path) -> list[str]:
             f["name"],
             f["signature"],
             _cell(serves.get(i, [])),
-            _cell(top[i]),
+            _join(f["top_callers"]),
             _cell(used.get(i, [])),
-            "-",
-            "-",
+            _join(f["reads"]),
+            _join(f["writes"]),
             f["description"],
         ]
         lines.append("| " + " | ".join(_esc(c) for c in cells) + " |")
@@ -300,7 +295,7 @@ def export(driver: Any, out: Path, source: Path) -> list[str]:
         return {
             r["id"]: (
                 *(r[k] for k in ESSENTIALS[1:]),
-                *(frozenset(_items(r[k])) for k in ("cards", "top", "used")),
+                *(frozenset(_items(r[k])) for k in ("cards", "top", "used", "reads", "writes")),
             )
             for r in rows
         }

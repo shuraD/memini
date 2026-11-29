@@ -25,7 +25,8 @@ def test_parse_builds_the_nodes_and_relationships(tmp_path: Path) -> None:
     )
     (caps / "SKELETON-baseline.md").write_text(
         f"## Function rows\n\n{HEAD}\n|---|---|---|---|---|---|---|---|---|---|\n"
-        "| X1 | src/a/m.py | run | def run(a: int \\| None) -> int | A1 | a.m:run | - | - | - |"
+        "| X1 | src/a/m.py | run | def run(a: int \\| None) -> int | A1 | a.m:run | - |"
+        " N.a, N.b | M.c |"
         " PORT old/x.py:run; library neo4j/neo4j:Session.run, stdlib/ast:parse. |\n"
         "| X2 | src/a/n.py | leaf | def leaf() -> None | A1, A2 | a.m:run | X1 | - | - |"
         " REUSE src/a/n.py:leaf (on main). |\n"
@@ -57,6 +58,11 @@ def test_parse_builds_the_nodes_and_relationships(tmp_path: Path) -> None:
     assert (run["type"], leaf["type"]) == ("top_caller", "function")
     assert (run["origin"], run["origin_path"]) == ("PORT", "old/x.py:run")
     assert run["libraries"] == ["neo4j/neo4j:Session.run", "stdlib/ast:parse"]
+    assert (run["top_callers"], run["reads"], run["writes"]) == (
+        ["a.m:run"],
+        ["N.a", "N.b"],
+        ["M.c"],
+    )
     assert (leaf["origin"], leaf["origin_path"]) == ("REUSE", "src/a/n.py:leaf")
     assert d["CALLS"] == [("X1", "X2")]  # X2 is used by X1, so X1 calls X2
     assert d["SERVES"] == [("X1", "A1"), ("X2", "A1"), ("X2", "A2")]
