@@ -531,6 +531,7 @@ def _reissue(
         )
     except (ValueError, KeyError, IndexError, TypeError) as exc:
         return f"the Planner answer is not a usable fix: {exc}"
+    text = enqueue.cite_old_paths(cfg, text)  # B-060: before the first check too
     ticket = enqueue.Ticket(task, old.module, old.deps, old.sources, text)
     others = [t for t in enqueue.read_tickets(queue) if t.id != task]
     found = enqueue.problems(cfg, ticket, others)
