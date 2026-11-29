@@ -844,6 +844,31 @@ max_wave = 1
 # stage starts only this squad's tickets; the other squads' coding queues are paused by name
 only_squad = "dev1"
 
+# The ticket board (owner 2026-11-29: "correct"): a ticket's status is the only state; "blocked"
+# is never stored (a ticket is ready for a role when its status is the role's input status and
+# every hard dependency is done). Only the board-* commands write a status. A role with no
+# `working` status keeps the input status while claimed (claimed_by marks it).
+[board]
+statuses = ["needs_tests", "testing", "needs_code", "coding", "needs_review", "done", "needs_owner"]
+done = "done"
+owner = "needs_owner"
+stuck_minutes = 30  # a claimed ticket with no update for this long is reported by board-watch
+idle_minutes = 30   # ready tickets and no claim or finish of their role for this long: idle
+
+[board.roles.test_writer]
+takes = "needs_tests"
+working = "testing"
+then = "needs_code"
+
+[board.roles.coder]
+takes = "needs_code"
+working = "coding"
+then = "needs_review"
+
+[board.roles.reviewer]
+takes = "needs_review"
+then = "done"
+
 [pause.step_day_usd]
 # dollars a day per move step (planner._ask); over it the step stops until the next day and its
 # item stays open. "default" covers every step not listed (B-orchestrator-055)

@@ -285,6 +285,36 @@ class Layout:
 
 
 @dataclass(frozen=True)
+class BoardRole:
+    """One board role: it takes a status, works in another one (``""``: none) and hands on."""
+
+    name: str
+    takes: str
+    working: str
+    then: str
+
+
+@dataclass(frozen=True)
+class Board:
+    """The ticket board (``[board]``): the statuses, the roles and the watcher's limits."""
+
+    statuses: tuple[str, ...] = ()
+    done: str = "done"  # the status a hard dependency must have
+    owner: str = "needs_owner"  # the status that waits for the owner
+    roles: tuple[BoardRole, ...] = ()
+    stuck_minutes: int = 30  # a claimed ticket with no update for this long is stuck
+    idle_minutes: int = 30  # ready tickets and no claim or finish of the role for this long
+
+    def role(self, name: str) -> BoardRole:
+        """Return the role ``name`` (``ValueError`` when there is none)."""
+        for r in self.roles:
+            if r.name == name:
+                return r
+        msg = f"unknown board role {name!r}; one of {', '.join(r.name for r in self.roles)}"
+        raise ValueError(msg)
+
+
+@dataclass(frozen=True)
 class Pause:
     """Pause and resume (``[pause]``): which rejections wait for a fix (owner 2026-11-27)."""
 
@@ -422,6 +452,7 @@ class Config:
     pause: Pause = Pause()
     handoff_pattern: str = ""  # an out_of_scope item matching it hands work away: needs a ticket id
     split: Split = Split()
+    board: Board = Board()
     # the plan stage refuses a module plan whose dependency chain needs more waves than this
     plan_max_waves: int = 4
 
@@ -936,6 +967,28 @@ def _handoff_pattern(raw: Mapping[str, Any]) -> str:
     return pattern
 
 
+def _board(raw: Mapping[str, Any]) -> Board:
+    """Return the ``[board]`` settings; every role status must be a listed status."""
+    statuses = _strs(raw, "statuses")
+    roles = tuple(
+        BoardRole(str(n), str(r["takes"]), str(r.get("working", "")), str(r["then"]))
+        for n, r in dict(raw.get("roles", {})).items()
+    )
+    done, owner = str(raw.get("done", "done")), str(raw.get("owner", "needs_owner"))
+    named = {done, owner} | {x for r in roles for x in (r.takes, r.then, r.working) if x}
+    if missing := sorted(named - set(statuses)):
+        msg = f"[board] statuses lack {', '.join(missing)}"
+        raise ConfigError(msg)
+    return Board(
+        statuses=statuses,
+        done=done,
+        owner=owner,
+        roles=roles,
+        stuck_minutes=int(raw.get("stuck_minutes", 30)),
+        idle_minutes=int(raw.get("idle_minutes", 30)),
+    )
+
+
 def _pause(raw: Mapping[str, Any]) -> Pause:
     """Return the ``[pause]`` settings; every cause regex must compile."""
     causes = {str(k): str(v) for k, v in dict(raw.get("causes", {})).items()}
@@ -1120,6 +1173,7 @@ def load_config(
         inventory=_inventory(repo, raw.get("inventory", {})),
         layout=_layout(raw.get("layout", {}), layout_defaults),
         pause=_pause(raw.get("pause", {})),
+        board=_board(raw.get("board", {})),
         handoff_pattern=_handoff_pattern(raw.get("spec_stage", {})),
         split=_split(
             raw.get("split", {}),

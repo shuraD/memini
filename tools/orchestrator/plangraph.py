@@ -27,6 +27,8 @@ from tools.orchestrator.enqueue import table_cells
 VERSION, FUNCTION, FILE, TICKET, TEST = "VersionLine", "Function", "File", "Ticket", "Test"
 KEY = {VERSION: "id", FUNCTION: "id", FILE: "path", TICKET: "id", TEST: "id"}
 SERVES, IN, CALLS, IMPLEMENTED_BY, TESTS = "SERVES", "IN", "CALLS", "IMPLEMENTED_BY", "TESTS"
+DEPENDS_ON, HARD, SOFT = "DEPENDS_ON", "hard", "soft"  # Ticket -> Ticket; kind on the edge
+_SOFT_PART = re.compile(r"\bcalls:\s*([^;]*)")
 COLUMNS = (
     "Id",
     "File",
@@ -104,7 +106,19 @@ def parse(cfg: Config, version: str = "baseline") -> dict[str, list[Any]]:
     """Read the sources and return the nodes (by label) and relationship pairs (by name)."""
     out: dict[str, list[Any]] = {
         k: []
-        for k in (VERSION, FUNCTION, FILE, TICKET, TEST, SERVES, IN, CALLS, IMPLEMENTED_BY, TESTS)
+        for k in (
+            VERSION,
+            FUNCTION,
+            FILE,
+            TICKET,
+            TEST,
+            SERVES,
+            IN,
+            CALLS,
+            IMPLEMENTED_BY,
+            TESTS,
+            DEPENDS_ON,
+        )
     }
     current = ""
     for line in cfg.version_file.read_text(encoding="utf-8").splitlines():
@@ -154,7 +168,6 @@ def parse(cfg: Config, version: str = "baseline") -> dict[str, list[Any]]:
             "squad": x.squad,
             "order": x.label,
             "wave": x.wave,
-            "status": "unknown",
             "flow": x.flow,
             "depends": c[TICKET_COLS["depends"]],
             "critical": "*" in c[0],
@@ -162,6 +175,7 @@ def parse(cfg: Config, version: str = "baseline") -> dict[str, list[Any]]:
         if not x.functions:
             t["cards"] = list(x.cards)  # a closing ticket has no function to serve the cards
         out[TICKET].append(t)
+        out[DEPENDS_ON] += depends_edges(x.ticket, bool(x.functions), c[TICKET_COLS["depends"]])
         for col, i in ((n, TICKET_COLS[n]) for n in ("functions", "shared", "db")):
             out[IMPLEMENTED_BY] += [(f.split()[0], x.ticket, col) for f in split._items(c[i])]
     out[TICKET] = list({t["id"]: t for t in out[TICKET]}.values())
@@ -178,12 +192,25 @@ def parse(cfg: Config, version: str = "baseline") -> dict[str, list[Any]]:
     return out
 
 
+def depends_edges(ticket: str, has_functions: bool, cell: str) -> list[tuple[str, str, str]]:
+    """Return the (ticket, dependency, kind) edges of a Depends on cell.
+
+    Owner-approved method (2026-11-26): only a closing ticket (no functions) waits HARD, for the
+    tickets its cell lists; the ``calls:`` part of a coding ticket's cell is SOFT.
+    """
+    if not has_functions:
+        return [(ticket, d, HARD) for d in _items(cell) if d != ticket]
+    found = _SOFT_PART.search(cell)
+    return [(ticket, d, SOFT) for d in _items(found[1]) if d != ticket] if found else []
+
+
 _ENDS = {
     SERVES: (FUNCTION, VERSION),
     IN: (FUNCTION, FILE),
     CALLS: (FUNCTION, FUNCTION),
     IMPLEMENTED_BY: (FUNCTION, TICKET),
     TESTS: (TEST, FUNCTION),
+    DEPENDS_ON: (TICKET, TICKET),
 }
 
 
@@ -193,6 +220,11 @@ def cypher(name: str) -> str:
     if name in KEY:
         return f"UNWIND $rows AS r MERGE (n:{name} {{{KEY[name]}: r.{KEY[name]}}}) SET n += r"
     a, b = _ENDS[name]
+    if name == DEPENDS_ON:  # the edge's kind rides in the row's third item
+        return (
+            f"UNWIND $rows AS x MATCH (a:{a} {{id: x.a}}) MATCH (b:{b} {{id: x.b}}) "
+            f"MERGE (a)-[r:{name}]->(b) SET r.kind = x.col"
+        )
     return (
         f"UNWIND $rows AS x MATCH (a:{a} {{{KEY[a]}: x.a}}) MATCH (b:{b} {{{KEY[b]}: x.b}}) "
         f"MERGE (a)-[r:{name}]->(b) SET r.pos = x.pos, r.col = x.col"

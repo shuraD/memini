@@ -19,6 +19,8 @@ from typing import Any
 
 from tools.orchestrator import (
     architect,
+    board,
+    boardrun,
     ci_watch,
     config,
     docfix,
@@ -441,6 +443,66 @@ def _cmd_plan_set(cfg: config.Config, args: argparse.Namespace) -> int:
         id=args.id, property=args.property, old=old, new=new, words=args.owner_words,
     )  # fmt: skip
     print(f"plan-set {args.id}.{args.property}: {old!r} -> {new!r}")
+    return 0
+
+
+def _plan_driver(cfg: config.Config) -> Any:
+    return plangraph.connect(os.environ, cfg.inventory.stores)
+
+
+def _cmd_board_ready(cfg: config.Config, args: argparse.Namespace) -> int:
+    """List the tickets ready for a role (read only)."""
+    found = board.ready(
+        _plan_driver(cfg), cfg.board, args.role, squad=args.squad, max_wave=args.max_wave
+    )
+    for t in found:
+        print(f"{t['id']}\t{t['squad']}\twave {t['wave']}\t{t['name']}")
+    print(f"{len(found)} ready for {args.role}")
+    return 0
+
+
+def _cmd_board_claim(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Claim a ticket for a role in one transaction."""
+    ok = board.claim(_plan_driver(cfg), cfg.board, args.role, args.ticket, args.by)
+    print(f"board-claim {args.ticket}: {'claimed' if ok else 'refused (not ready or held)'}")
+    return 0 if ok else 1
+
+
+def _cmd_board_finish(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Move a ticket to a status and release its claim."""
+    board.finish(_plan_driver(cfg), cfg.board, args.ticket, args.to, args.by, args.note)
+    print(f"board-finish {args.ticket}: {args.to}")
+    return 0
+
+
+def _cmd_board_set(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Set the status of tickets (the owner's command)."""
+    board.set_status(_plan_driver(cfg), cfg.board, args.ticket, args.status, args.owner_words)
+    state.ops_log(
+        cfg, "board", "board_set", args.owner_words,
+        tickets=args.ticket, status=args.status, words=args.owner_words,
+    )  # fmt: skip
+    print(f"board-set {args.status}: {', '.join(args.ticket)}")
+    return 0
+
+
+def _cmd_board_watch(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Write the board report and post new problems to the owner inbox (a plain script)."""
+    print(board.watch(_plan_driver(cfg), cfg), end="")
+    return 0
+
+
+def _cmd_board_run(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Let a role pull tickets from the board: ready, claim, the agent run, finish."""
+    lines = boardrun.run(
+        cfg,
+        _plan_driver(cfg),
+        args.role,
+        max_wave=args.max_wave,
+        squad=args.squad,
+        only=args.ticket,
+    )
+    print("\n".join(lines))
     return 0
 
 
@@ -1535,6 +1597,29 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     ps.add_argument("property")
     ps.add_argument("value")
     ps.add_argument("--owner-words", default="", help="the owner's words for the change")
+    br = add("board-ready", "the board: the tickets ready for a role (read only)")
+    br.add_argument("--role", required=True)
+    br.add_argument("--squad", default="")
+    br.add_argument("--max-wave", type=int, default=0)
+    bc = add("board-claim", "the board: claim a ready ticket for a role")
+    bc.add_argument("--role", required=True)
+    bc.add_argument("--ticket", required=True)
+    bc.add_argument("--by", required=True)
+    bf = add("board-finish", "the board: move a ticket to a status and release it")
+    bf.add_argument("--ticket", required=True)
+    bf.add_argument("--to", required=True)
+    bf.add_argument("--by", required=True)
+    bf.add_argument("--note", default="")
+    bs = add("board-set", "the board: the owner sets the status of tickets (owner words required)")
+    bs.add_argument("--ticket", nargs="+", required=True)
+    bs.add_argument("--status", required=True)
+    bs.add_argument("--owner-words", default="")
+    add("board-watch", "the board: write the watch report, post new problems (run every 5 min)")
+    brun = add("board-run", "the board: a role pulls ready tickets and runs its agent")
+    brun.add_argument("--role", required=True)
+    brun.add_argument("--squad", default="")
+    brun.add_argument("--max-wave", type=int, default=0)
+    brun.add_argument("--ticket", default="", help="run only this ticket (a trial)")
     spl = add("split", "the Planner: cut the approved skeleton into flows, squads and tickets")
     spl.add_argument("--version", required=True, help="a version section of the Version file")
     spa = add("split-approve", "record the owner's approval of a version's split")
@@ -1679,6 +1764,12 @@ _COMMANDS = {
     "plan-export": _cmd_plan_export,
     "plan-set": _cmd_plan_set,
     "plan-tickets": _cmd_plan_tickets,
+    "board-ready": _cmd_board_ready,
+    "board-claim": _cmd_board_claim,
+    "board-finish": _cmd_board_finish,
+    "board-set": _cmd_board_set,
+    "board-watch": _cmd_board_watch,
+    "board-run": _cmd_board_run,
     "split": _cmd_split,
     "split-approve": _cmd_split_approve,
     "ready": _cmd_ready,

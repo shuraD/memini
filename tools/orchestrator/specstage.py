@@ -536,6 +536,17 @@ class _Job:
     # ------------------------------------------------------------------ output
     def _seal(self, tests: list[str], target: Path) -> None:
         """Write the hold-out, then the spec, then hand the task on (in that order)."""
+        self._write_holdout(tests)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("x", encoding="utf-8") as fh:  # never overwrite a spec
+            fh.write((self.wt / SPEC_FILE).read_text(encoding="utf-8"))
+        self._hand_on(target)
+
+    def _make_room(self, dest: Path) -> None:
+        """Prepare the hold-out place; the spec stage never replaces one."""
+
+    def _write_holdout(self, tests: list[str]) -> None:
+        """Seal the test files as the task's hold-out directory."""
         cfg, item = self.cfg, self.item
         tmp = cfg.holdout_dir / f".tmp-{item.task_id}"
         if tmp.exists():
@@ -546,10 +557,12 @@ class _Job:
             if (tmp / name).exists():
                 raise _Stop(REJECTED, f"two hidden test files share the name {name}")
             shutil.copyfile(self.wt / rel, tmp / name)
+        self._make_room(gates.holdout_dir(cfg, item.task_id))
         tmp.rename(gates.holdout_dir(cfg, item.task_id))
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("x", encoding="utf-8") as fh:  # never overwrite a spec
-            fh.write((self.wt / SPEC_FILE).read_text(encoding="utf-8"))
+
+    def _hand_on(self, target: Path) -> None:
+        """Hand the task to the next stage."""
+        cfg, item = self.cfg, self.item
         if self.stage.next == CODE_STAGE:
             line = shlex.join([item.task_id, str(target)])
         else:  # a later stage reads the same task line
