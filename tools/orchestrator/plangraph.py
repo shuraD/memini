@@ -9,6 +9,7 @@ loads it (MERGE on ids, so a re-import changes nothing), ``plan-check`` prints f
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
 import shlex
@@ -218,16 +219,21 @@ def cypher(name: str) -> str:
     # a relationship keeps pos (the cell order of its source) and col (a ticket's column)
     """Return the MERGE statement of a node label or relationship name (rows in ``$rows``)."""
     if name in KEY:
-        return f"UNWIND $rows AS r MERGE (n:{name} {{{KEY[name]}: r.{KEY[name]}}}) SET n += r"
+        # the graph is the source of truth (owner 2026-11-29): an import adds, never overwrites
+        return (
+            f"UNWIND $rows AS r MERGE (n:{name} {{{KEY[name]}: r.{KEY[name]}}}) "
+            "ON CREATE SET n += r WITH n, r UNWIND keys(r) AS k WITH n, r, k "
+            "WHERE n[k] IS NULL SET n[k] = r[k]"  # on a match: only what is null or missing
+        )
     a, b = _ENDS[name]
     if name == DEPENDS_ON:  # the edge's kind rides in the row's third item
         return (
             f"UNWIND $rows AS x MATCH (a:{a} {{id: x.a}}) MATCH (b:{b} {{id: x.b}}) "
-            f"MERGE (a)-[r:{name}]->(b) SET r.kind = x.col"
+            f"MERGE (a)-[r:{name}]->(b) ON CREATE SET r.kind = x.col"
         )
     return (
         f"UNWIND $rows AS x MATCH (a:{a} {{{KEY[a]}: x.a}}) MATCH (b:{b} {{{KEY[b]}: x.b}}) "
-        f"MERGE (a)-[r:{name}]->(b) SET r.pos = x.pos, r.col = x.col"
+        f"MERGE (a)-[r:{name}]->(b) ON CREATE SET r.pos = x.pos, r.col = x.col"
     )
 
 
@@ -540,6 +546,34 @@ def set_property(driver: Any, fid: str, prop: str, value: str, words: str) -> tu
             raise SystemExit(f"plan-set: no function {fid!r}")
         s.run(f"MATCH (f:{FUNCTION} {{id: $id}}) SET f[$p] = $v", id=fid, p=prop, v=new)
     return rows[0]["old"], new
+
+
+def replay_changes(ledger: Path) -> list[dict[str, Any]]:
+    """Return the latest ``plan_set`` of each (function, property) in the ops ledger, in order."""
+    latest: dict[tuple[str, str], dict[str, Any]] = {}
+    for line in ledger.read_text(encoding="utf-8").splitlines():
+        rec = json.loads(line) if line.strip() else {}
+        if rec.get("action") == "plan_set":
+            d = rec["details"]
+            latest[(d["id"], d["property"])] = {
+                "id": d["id"], "property": d["property"], "new": d["new"], "words": rec["reason"],
+            }  # fmt: skip
+    return list(latest.values())
+
+
+def replay(driver: Any, changes: list[dict[str, Any]]) -> list[str]:
+    """Set each change again (owner words kept); return one line per change."""
+    out = []
+    with driver.session() as s:
+        for c in changes:
+            s.run(
+                f"MATCH (f:{FUNCTION} {{id: $id}}) SET f[$p] = $v",
+                id=c["id"],
+                p=c["property"],
+                v=c["new"],
+            )
+            out.append(f"{c['id']}.{c['property']} <- {c['words']}")
+    return out
 
 
 def _fetch(ticket_id: str) -> list[dict[str, Any]]:

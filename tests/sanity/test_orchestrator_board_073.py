@@ -89,3 +89,10 @@ def test_the_watcher_finds_a_stuck_claim() -> None:
     assert [k for k in found if k.startswith("stuck:a")]
     tickets["a"]["updated_at"] = now.isoformat()
     assert not [k for k in board.problems(BOARD, tickets, [], now) if k.startswith("stuck:")]
+
+
+def test_a_reimport_keeps_a_value_the_graph_already_has() -> None:
+    query = plangraph.cypher(plangraph.FUNCTION)
+    assert "ON CREATE SET" in query
+    assert "WHERE n[k] IS NULL SET n[k] = r[k]" in query  # on a match only a missing value is set
+    assert "SET r.pos" not in plangraph.cypher(plangraph.SERVES).replace("ON CREATE SET r.pos", "")

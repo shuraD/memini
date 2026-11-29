@@ -506,6 +506,18 @@ def _cmd_board_run(cfg: config.Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_plan_replay(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Set again the latest owner plan-set of each function property from the ops ledger."""
+    changes = plangraph.replay_changes(cfg.state_dir / state.OPS_LEDGER)
+    for line in plangraph.replay(plangraph.connect(os.environ, cfg.inventory.stores), changes):
+        print(line)
+    state.ops_log(cfg, "plan-graph", "plan_replay", "replay of the ops ledger plan_set records",
+                  count=len(changes), changes=[f"{c['id']}.{c['property']}" for c in changes],
+                  words=sorted({c["words"] for c in changes}))  # fmt: skip
+    print(f"plan-replay: {len(changes)} changes")
+    return 0
+
+
 def _cmd_split(cfg: config.Config, args: argparse.Namespace) -> int:
     """Let the Planner cut the approved skeleton into flows, squads and tickets (the split)."""
     path = split.write(cfg, args.version)
@@ -1620,6 +1632,7 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     brun.add_argument("--squad", default="")
     brun.add_argument("--max-wave", type=int, default=0)
     brun.add_argument("--ticket", default="", help="run only this ticket (a trial)")
+    add("plan-replay", "the plan graph: set again the owner's plan-set changes from the ops ledger")
     spl = add("split", "the Planner: cut the approved skeleton into flows, squads and tickets")
     spl.add_argument("--version", required=True, help="a version section of the Version file")
     spa = add("split-approve", "record the owner's approval of a version's split")
@@ -1770,6 +1783,7 @@ _COMMANDS = {
     "board-set": _cmd_board_set,
     "board-watch": _cmd_board_watch,
     "board-run": _cmd_board_run,
+    "plan-replay": _cmd_plan_replay,
     "split": _cmd_split,
     "split-approve": _cmd_split_approve,
     "ready": _cmd_ready,
