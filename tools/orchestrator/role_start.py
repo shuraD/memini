@@ -128,6 +128,11 @@ def supervise(cfg: Config, role: str, poll_s: float = _POLL_S) -> None:
             subprocess.run([*base, "ci-check"], cwd=cfg.repo, check=False)  # noqa: S603
         if cfg.roles[role].queue:
             subprocess.run([*base, "run-queue", "--role", role], cwd=cfg.repo, check=False)  # noqa: S603
+        if role in cfg.split.squads and cfg.board.statuses and os.environ.get("PLAN_NEO4J_URI"):
+            # the squad's tickets that are on the board (the old queue above keeps the others)
+            wave = str(cfg.pause.max_wave)
+            argv = [*base, "board-run", "--role", "coder", "--squad", role, "--max-wave", wave]
+            subprocess.run(argv, cwd=cfg.repo, check=False)  # noqa: S603
         time.sleep(poll_s)
 
 

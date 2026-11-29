@@ -52,6 +52,9 @@ from tools.orchestrator.config import Config
 from tools.orchestrator.executor import Executor, Result, allowed_env, executor_for
 
 MERGED, REJECTED, DISPUTED, FAILED = "merged", "rejected", "disputed", "failed"
+CODED = "coded"  # the coder stage ended green: the ticket waits for the review stage
+CODE_STAGE, REVIEW_STAGE = "code", "review"  # Task.stage; "" runs both (the queue path)
+HANDOFF = "handoff.json"  # what the coder stage leaves for the review stage, in the run dir
 RERUN = "released"  # the run stopped so that the task runs again from the latest main
 _STALE = "the slice does not rebase cleanly on the latest main"
 LEDGER_FILES = ("ledgers/changes.sql", "ledgers/features.sql")
@@ -70,6 +73,7 @@ class Task:
     engine: str | None = None
     paths: tuple[str, ...] = ()  # narrows the spec's paths
     worker: str | None = None
+    stage: str = ""  # "": the whole run; "code": up to the coder's green; "review": audit to merge
 
 
 @dataclass(frozen=True)
@@ -215,6 +219,7 @@ def _run_locked(cfg: Config, task: Task, sp: spec.Spec, known_ids: Collection[st
     if problems:
         return _refuse(cfg, task.task_id, problems)
     run = _Run(cfg, task.task_id, sp, paths, engines)
+    run.stage = task.stage
     try:
         outcome = run.go()
     except gitops.GitError as exc:
@@ -279,6 +284,8 @@ def _tool_broke(cfg: Config, task_id: str, reason: str) -> None:
 
 class _Run:
     """The mutable bookkeeping of one task run."""
+
+    stage = ""  # Task.stage: "" the whole run, CODE_STAGE up to the coder's green, REVIEW_STAGE
 
     def __init__(
         self,
@@ -362,6 +369,8 @@ class _Run:
 
     def _go(self) -> Outcome:
         cfg = self.cfg
+        if self.stage == REVIEW_STAGE:
+            return self._review_stage()
         base = gitops.rev(self.repo, cfg.main_branch)
         # a run that reaches here is not running (the caller holds its lock): what an earlier run
         # left is renamed, never deleted, and no person has to release the task first
@@ -392,7 +401,36 @@ class _Run:
         files = [*files, *self._pinned(qa_sha)]
         sealed = gates.seal(self.repo, qa_sha, files)
         snap = self._coder(base, qa_sha, files, sealed)
+        if self.stage == CODE_STAGE:
+            return self._hand_over(snap, qa_sha, files, sealed)
         return self._merge(snap, qa_sha, files, sealed)
+
+    def _hand_over(
+        self, snap: str, qa_sha: str, files: list[str], sealed: dict[str, str]
+    ) -> Outcome:
+        """End the coder stage: keep what the review stage needs (the task worktree stays)."""
+        for path in (self.gate_wt, self.merge_wt):  # the review stage makes its own
+            if path.exists():
+                gitops.git(self.repo, "worktree", "remove", "--force", str(path))
+        data = {"snap": snap, "qa_sha": qa_sha, "files": files, "sealed": sealed}
+        data["pinned"] = self.pinned
+        (self.run_dir / HANDOFF).write_text(json.dumps(data), encoding="utf-8")
+        return Outcome(self.task_id, CODED, f"coded as {snap[:10]}", self.wt, snap)
+
+    def _review_stage(self) -> Outcome:
+        """Run the audit, the Verifier and the merge on what the coder stage left."""
+        path = self.run_dir / HANDOFF
+        if not path.exists():
+            raise _Stop(FAILED, f"no coder hand-over ({HANDOFF}) in {self.run_dir}")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        snap, qa_sha, files = data["snap"], data["qa_sha"], list(data["files"])
+        self.pinned = list(data["pinned"])
+        if gitops.rev(self.repo, self.branch) != snap:
+            raise _Stop(REJECTED, "the task branch moved after the coder")
+        failures = self._final_checks(1, qa_sha, snap, files)
+        if failures:
+            raise _Stop(REJECTED, "review: " + "; ".join(failures)[:1500])
+        return self._merge(snap, qa_sha, files, data["sealed"])
 
     def _pinned(self, qa_sha: str) -> list[str]:
         """Return the existing tests the ticket lists as pinning its change (found at qa_sha)."""
@@ -1224,7 +1262,12 @@ class _Run:
         raise _Stop(DISPUTED, f"the QA review rejected the test change twice: {reason}")
 
     def _final_checks(self, attempt: int, qa_sha: str, snap: str, files: list[str]) -> list[str]:
-        """Run the audit, then the Verifier; return the coder's failures (none: merge)."""
+        """Run the audit, then the Verifier; return the coder's failures (none: merge).
+
+        The coder stage stops before them: they are the review stage's.
+        """
+        if self.stage == CODE_STAGE:
+            return []
         verdict = self._audit(qa_sha, snap, files)
         if not verdict.passed:
             return [f"audit: {f[:300]}" for f in verdict.findings[:10]]
