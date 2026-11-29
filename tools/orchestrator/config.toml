@@ -831,9 +831,12 @@ before_code = true
 # itself (sonnet, every known problem at once, the lint rules, once per spec, under the $5 day
 # cap of [pause.step_day_usd]); a spec with rewrite_over drifting lines or more is set aside and
 # the spec stage writes it again; a failure stops for review, never a second paid try
-repair = true
+# owner 2026-11-29: "Drift repair / spec rewrite ... runs only by command ... wihtout automatic
+# repaire": no automatic repair and no automatic rewrite (B-orchestrator-068); drift-repair runs
+# only when the owner's command names the tickets
+repair = false
 repair_attempts = 2
-rewrite_over = 6
+rewrite_over = 0
 # an out_of_scope item that hands work away must name the ticket id that builds it
 handoff_pattern = '(?i)\b(later|separate|another|follow-?up|future|next|new) (slice|unit|ticket|task|step|pass|work)|\b(left|deferred|postponed)\b'
 
