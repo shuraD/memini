@@ -103,7 +103,6 @@ def test_the_doc_fix_writes_the_card_and_evidence_into_the_named_columns(tmp_pat
     docs = tmp_path / "docs"
     (docs / "capabilities").mkdir(parents=True)
     (docs / "squads" / "ing").mkdir(parents=True)
-    (docs / "squads" / "ing" / "CARD.md").write_text("| I7 | OLD TEXT | dev | open | - | - |\n")
     (docs / "capabilities" / "VERSIONS.md").write_text("| I7 | OLD TEXT | dev | open | - | - |\n")
     table = docs / "capabilities" / "ingestion.md"
     table.write_text(HEADER + "|---|---|---|---|---|---|---|\n" + ROW)

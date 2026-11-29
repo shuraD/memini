@@ -6,7 +6,6 @@ You work once and stop. This run: $mode
 
 Inputs (read only; you change none of them)
 - The Version file (which card line is built in which version): $version_file
-- The cards, one folder per squad: $cards_dir
 - The inventories with the old code's evidence: $inventories
 - The old code: $old_code
 - The code already on the main branch: $repo

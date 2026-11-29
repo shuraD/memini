@@ -9,9 +9,12 @@ import pytest
 from tools.orchestrator import config, docfix, moves, vprnd
 
 ROOT = Path(__file__).resolve().parents[2]
-CARD = "| A75 | Graph-health KPIs include drift. | done | GR-04 | merged |\n"
 TABLE = "| 75 | baseline | none | Graph-health KPIs include drift. | behaviour | `old.py` | R |\n"
-VERS = "| A75 | {text} | dev4 | done | GR-04 | merged |\n"
+VERS = (
+    "| Squad | baseline |\n|---|---|\n| dev4 graph | 1 |\n\n## baseline\n\n"
+    "| Line | Capability | Squad | Status | Task | Sent |\n|---|---|---|---|---|---|\n"
+    "| A75 | {text} | dev4 | done | GR-04 | merged |\n"
+)
 
 
 @pytest.fixture
@@ -19,7 +22,6 @@ def cfg(tmp_path: Path) -> config.Config:
     docs = tmp_path / "docs"
     (docs / "squads" / "graph").mkdir(parents=True)
     (docs / "capabilities").mkdir()
-    (docs / "squads" / "graph" / "CARD.md").write_text("## IN: baseline\n" + CARD)
     (docs / "squads" / "graph" / "SPEC.md").write_text("A75: stats of one scope\n")
     (docs / "capabilities" / "VERSIONS.md").write_text(
         VERS.format(text="Graph-health KPIs include drift.")
@@ -32,12 +34,12 @@ def cfg(tmp_path: Path) -> config.Config:
 
 
 def test_a_proposal_edits_nothing_and_goes_to_the_planner(cfg: config.Config) -> None:
-    before = (cfg.cards_dir / "graph" / "CARD.md").read_text()
+    before = (cfg.cards_dir.parent / "capabilities" / "VERSIONS.md").read_text()
     move_id = docfix.post(
         cfg, "GR-10", sender="dev4", card="A75", text="Dirty ratio.", why="SPEC L58"
     )
     assert [m["id"] for m in moves.open_for(cfg, "planner")] == [move_id]
-    assert (cfg.cards_dir / "graph" / "CARD.md").read_text() == before
+    assert (cfg.cards_dir.parent / "capabilities" / "VERSIONS.md").read_text() == before
 
 
 def test_the_planner_lists_every_place_and_passes_it_to_vp_rnd(cfg: config.Config) -> None:
@@ -45,7 +47,7 @@ def test_the_planner_lists_every_place_and_passes_it_to_vp_rnd(cfg: config.Confi
     move = moves.open_for(cfg, "planner")[0]
     assert json.loads(docfix.review(cfg, move))["approved"] is True
     text = moves.open_for(cfg, "vp-rnd")[0]["text"]
-    assert all(name in text for name in ("CARD.md", "SPEC.md", "VERSIONS.md"))
+    assert all(name in text for name in ("SPEC.md", "VERSIONS.md"))
 
 
 def test_an_unknown_card_is_refused(cfg: config.Config) -> None:
@@ -53,11 +55,11 @@ def test_an_unknown_card_is_refused(cfg: config.Config) -> None:
         docfix.post(cfg, "GR-10", sender="dev4", card="A999", text="x", why="y")
 
 
-def test_drift_finds_a_card_that_differs_between_card_file_and_versions(cfg: config.Config) -> None:
+def test_the_loader_reads_the_version_so_a_changed_text_is_no_drift(cfg: config.Config) -> None:
     assert docfix.drift(cfg) == []
     path = cfg.cards_dir.parent / "capabilities" / "VERSIONS.md"
     path.write_text(VERS.format(text="Dirty ratio."))
-    assert docfix.drift(cfg) == ["A75: CARD.md and VERSIONS.md differ"]
+    assert docfix.drift(cfg) == []
 
 
 def _proposal(cfg: config.Config, why: str) -> moves.Move:
@@ -72,7 +74,6 @@ def test_a_fix_citing_a_spec_line_is_applied_to_every_document(cfg: config.Confi
     result = json.loads(vprnd.review_doc(cfg, _proposal(cfg, "SPEC L1 asks for less.")))
     assert result["approved"] is True
     docs = cfg.cards_dir.parent
-    assert "| Dirty ratio. |" in (cfg.cards_dir / "graph" / "CARD.md").read_text()
     assert "| Dirty ratio. |" in (docs / "capabilities" / "VERSIONS.md").read_text()
     row = (docs / "capabilities" / "archrag.md").read_text().split("|")
     assert [c.strip() for c in row[4:7]] == ["Dirty ratio.", "behaviour", "`SPEC L1`"]
@@ -80,8 +81,8 @@ def test_a_fix_citing_a_spec_line_is_applied_to_every_document(cfg: config.Confi
 
 
 def test_a_fix_without_a_spec_citation_goes_to_the_owner(cfg: config.Config) -> None:
-    before = (cfg.cards_dir / "graph" / "CARD.md").read_text()
+    before = (cfg.cards_dir.parent / "capabilities" / "VERSIONS.md").read_text()
     result = json.loads(vprnd.review_doc(cfg, _proposal(cfg, "I think so.")))
     assert result["approved"] is False
     assert "heavy card fix" in cfg.inbox.read_text()
-    assert (cfg.cards_dir / "graph" / "CARD.md").read_text() == before
+    assert (cfg.cards_dir.parent / "capabilities" / "VERSIONS.md").read_text() == before

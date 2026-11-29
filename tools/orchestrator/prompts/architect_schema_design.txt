@@ -8,7 +8,6 @@ Inputs (read only; you change none of them)
 - The skeleton document; its Reads and Writes columns say which row touches the store, its top callers (rows that name themselves as their top caller) are the senders of the queries: $doc_skeleton
 - The flow-merge documents; their Flows table gives the flow ids, steps and what each reads and writes; they were settled before the skeleton: follow them, never decide them again: $pre_documents
 - The Version file (which card line is built in which version): $version_file
-- The cards, one folder per squad: $cards_dir
 - The capability inventory, its summary first: $inventory_summary (one block per package and data store, and the notes file). The data store's procedures, functions, indexes and constraints with signatures are in: $inventory (large: search it, do not read it whole)
 - The old code, an optional last cross-check only, never a source of the tables: $old_code
 

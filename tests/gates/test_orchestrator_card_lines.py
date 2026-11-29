@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 from tests.gates import test_orchestrator_stages
-from tests.gates.test_orchestrator_enqueue import CAPS, CARD, OTHER
+from tests.gates.test_orchestrator_enqueue import CAPS, FOLDERS, ROWS
 from tests.gates.test_orchestrator_stages import (
     FAILING,
     ID,
@@ -28,23 +28,27 @@ from tests.gates.test_orchestrator_stages import (
     _plan,
     _spec_md,
 )
+from tests.gates.version_file import write_version
 from tools.orchestrator import cli, enqueue, specstage, stages
 
 env = test_orchestrator_stages.env  # the shared tmp-repo fixture
 
 TWO_CARDS = "- A1: Given 1 and 2, Then add returns 3.\n- A1 done: add is exported.\n"
 BOTH = TWO_CARDS + "- A2: Given a node, Then it is deleted.\n- A2 done: the node is gone.\n"
-CARD_TWELVE = CARD.replace("| A3 |", "| A12 |").replace("A different", "A twelfth")
+ROWS_TWELVE = [
+    ("A1", "The store writes a node.", "dev1", "done"),
+    ("A2", "The store deletes a node.", "dev1", "not done"),
+    ("A12", "A twelfth squad's line.", "dev1", "not done"),
+    ROWS[2],
+]
 
 
 def _cards(env: dict[str, Any]) -> dict[str, Any]:
     """Write the card files next to the repo; return the config overrides that point at them."""
     sq = env["tmp"] / "squads"
     (sq / "alpha").mkdir(parents=True)
-    (sq / "alpha" / "CARD.md").write_text(CARD_TWELVE)
     (sq / "beta").mkdir()
-    (sq / "beta" / "CARD.md").write_text("## IN: baseline\n\n" + OTHER)
-    (env["tmp"] / "capabilities").mkdir()
+    write_version(env["tmp"] / "capabilities", ROWS_TWELVE, FOLDERS)
     (env["tmp"] / "capabilities" / "archrag.md").write_text(CAPS)
     return {"cards_dir": str(sq)}
 

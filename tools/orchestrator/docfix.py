@@ -1,10 +1,10 @@
-"""A squad proposes a card fix; the Planner lists what must change; vp-rnd decides.
+"""A squad proposes a card-line fix; the Planner lists what must change; vp-rnd decides.
 
 The card and spec files are the gold source: no tool edits them. ``post`` sends the proposal as
 a ``doc_review`` move to the Planner. ``review`` (the Planner's handler) names every place that
-carries the card (card files, capability table, queued tickets, specs, slice files) and passes the
+carries the card (the Version, capability table, queued tickets, specs, slice files) and passes the
 proposal to vp-rnd, who applies it everywhere (the owner, if it is hard). ``drift`` finds cards
-whose text differs between the squad card and ``VERSIONS.md``.
+whose text differs between the loader and ``VERSIONS.md``.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ _ROW = re.compile(r"^\|\s*([AIQT]\d+)\s*\|\s*([^|]+?)\s*\|", re.MULTILINE)
 
 
 def _files(cfg: Config) -> list[Path]:
-    found = [*cfg.cards_dir.glob("*/CARD.md"), *cfg.cards_dir.glob("*/SPEC.md")]
+    found = list(cfg.cards_dir.glob("*/SPEC.md"))
     found += [cfg.version_file, *cfg.state_dir.glob("queue*.txt")]
     found += cfg.spec_dir.glob("*/*.md") if cfg.spec_dir.exists() else []
     return [p for p in found if p.exists()]
@@ -114,11 +114,11 @@ def cards_done(
 
 
 def drift(cfg: Config) -> list[str]:
-    """Return the cards whose text differs between a squad ``CARD.md`` and ``VERSIONS.md``."""
+    """Return the baseline lines whose text differs between ``VERSIONS.md`` and the loader."""
     path = cfg.version_file
     versions = {m[1]: m[2] for m in _ROW.finditer(path.read_text(encoding="utf-8"))}
     return [
-        f"{c.id}: CARD.md and VERSIONS.md differ"
+        f"{c.id}: the loader and VERSIONS.md differ"
         for c in enqueue.cards(cfg).values()
         if c.id in versions and versions[c.id] != c.text
     ]
@@ -182,18 +182,15 @@ def _table_edits(
 def apply(cfg: Config, card: str, text: str, evidence: str = "", details: str = "") -> list[Path]:
     """Set the card's text (and old-code evidence) in every document row; return files changed.
 
-    The squad card and ``VERSIONS.md`` hold the text in column 2; the capability table of the
-    area (``archrag.md``...) holds it in its ``capability`` column and the evidence in its
+    ``VERSIONS.md`` holds the text in column 2 (the squad card files are retired, owner
+    2026-11-29); the capability table of the area (``archrag.md``...) holds it in its
+    ``capability`` column and the evidence in its
     ``evidence`` column (found by header name, ``card_column`` / ``evidence_column`` in the
     config), so a rebuild of the cards from the tables writes the same text. Called only by
     vp-rnd's approval.
     """
     docs = cfg.cards_dir.parent
-    changed = [
-        p
-        for p in (*cfg.cards_dir.glob("*/CARD.md"), cfg.version_file)
-        if _rewrite(p, card, {2: text})
-    ]
+    changed = [p for p in (cfg.version_file,) if _rewrite(p, card, {2: text})]
     table = docs / "capabilities" / f"{enqueue.CAPABILITY_FILES[card[0]]}.md"
     if table.exists() and _rewrite(
         table, card[1:], _table_edits(cfg, table, text, evidence, details)
@@ -258,7 +255,7 @@ def _would_change(cfg: Config, card: str) -> list[Path]:
     table = docs / "capabilities" / f"{enqueue.CAPABILITY_FILES[card[0]]}.md"
     return [
         p
-        for p in (*cfg.cards_dir.glob("*/CARD.md"), cfg.version_file, table)
+        for p in (cfg.version_file, table)
         if p.exists()
         and re.search(
             rf"^\|\s*{re.escape(card if p != table else card[1:])}\s*\|",

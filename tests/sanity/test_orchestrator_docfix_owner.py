@@ -13,9 +13,12 @@ from tools.orchestrator import config, docfix, moves, vprnd
 ROOT = Path(__file__).resolve().parents[2]
 OLD = "Graph-health KPIs include drift."
 NEW = "Dirty ratio."
-CARD = f"| A75 | {OLD} | done | GR-04 | merged |\n"
 TABLE = f"| 75 | baseline | none | {OLD} | behaviour | `old.py` | R |\n"
-VERS = f"| A75 | {OLD} | dev4 | done | GR-04 | merged |\n"
+VERS = (
+    "| Squad | baseline |\n|---|---|\n| dev4 graph | 1 |\n\n## baseline\n\n"
+    "| Line | Capability | Squad | Status | Task | Sent |\n|---|---|---|---|---|---|\n"
+    f"| A75 | {OLD} | dev4 | done | GR-04 | merged |\n"
+)
 
 
 @pytest.fixture
@@ -23,7 +26,6 @@ def cfg(tmp_path: Path) -> config.Config:
     docs = tmp_path / "docs"
     (docs / "squads" / "graph").mkdir(parents=True)
     (docs / "capabilities").mkdir()
-    (docs / "squads" / "graph" / "CARD.md").write_text("## IN: baseline\n" + CARD)
     (docs / "squads" / "graph" / "SPEC.md").write_text("A75: stats of one scope\n")
     (docs / "capabilities" / "VERSIONS.md").write_text(VERS)
     (docs / "capabilities" / "archrag.md").write_text(TABLE)
@@ -37,7 +39,6 @@ def cfg(tmp_path: Path) -> config.Config:
 def _files(cfg: config.Config) -> list[Path]:
     docs = cfg.cards_dir.parent
     return [
-        cfg.cards_dir / "graph" / "CARD.md",
         docs / "capabilities" / "VERSIONS.md",
         docs / "capabilities" / "archrag.md",
     ]

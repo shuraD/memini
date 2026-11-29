@@ -12,6 +12,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from tests.gates.version_file import write_version
 from tools.orchestrator import cli, skeleton
 
 HEAD = "| File | Function | Signature | Cards | Top caller | Note |"
@@ -841,17 +842,13 @@ class Env:
         self.repo = tmp_path / "repo"
         self.state = tmp_path / "state"
         caps = self.docs / "capabilities"
-        for squad, card in (("graph", "A1"), ("ingest", "A2")):
+        for squad in ("graph", "ingest"):
             (self.docs / "squads" / squad).mkdir(parents=True)
-            text = f"## IN: baseline\n| {card} | Text of {card}. | not done | - | - |\n"
-            (self.docs / "squads" / squad / "CARD.md").write_text(text)
-        caps.mkdir()
-        (caps / "VERSIONS.md").write_text(
-            "# Versions\n\n## baseline\n"
-            "| A1 | Text of A1. | dev4 | open | - | - |\n"
-            "| A2 | Text of A2. | dev2 | done | IN-01 | merged |\n"
-            "\n## later\n"
-            "| A3 | Text of A3. | dev4 | open | - | - |\n"
+        write_version(
+            caps,
+            [("A1", "Text of A1.", "dev4", "not done"), ("A2", "Text of A2.", "dev2", "done")],
+            {"dev4": "graph", "dev2": "ingest"},
+            later=[("A3", "Text of A3.", "dev4", "not done")],
         )
         self.doc = caps / "SKELETON-baseline.md"
         self.doc.write_text(_doc_rw(RUN_RW, SAVE_RW))

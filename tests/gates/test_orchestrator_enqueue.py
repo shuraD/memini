@@ -7,22 +7,16 @@ from pathlib import Path
 
 import pytest
 from tests.gates.test_orchestrator import _git
+from tests.gates.version_file import write_version
 from tools.orchestrator import config, enqueue
 
 ROOT = Path(__file__).resolve().parents[2]
-CARD = """# Card
-## IN: baseline
-
-| Line | Capability | Status | Task | Sent |
-|---|---|---|---|---|
-| A1 | The store writes a node. | done | X | merged |
-| A2 | The store deletes a node. | not done | - | - |
-| A3 | A different squad's line. | not done | - | - |
-
-## OUT
-| A9 | Not built. | not done | - | - |
-"""
-OTHER = "| A3 | Another area's line. | not done | - | - |\n"
+ROWS = [
+    ("A1", "The store writes a node.", "dev1", "done"),
+    ("A2", "The store deletes a node.", "dev1", "not done"),
+    ("A3", "Another area's line.", "dev2", "not done"),
+]
+FOLDERS = {"dev1": "alpha", "dev2": "beta"}
 CAPS = "| # | version | id | capability | how | evidence | graph |\n|---|---|---|---|---|---|---|\n"
 CAPS += "| 1 | baseline | x | c | h | `old/store.py:write L10-20` | W |\n"
 TYPED = """
@@ -41,12 +35,10 @@ MODULE = "src/memini/infra/graph/store.py"
 def cfg(tmp_path: Path) -> config.Config:
     sq = tmp_path / "squads"
     (sq / "alpha").mkdir(parents=True)
-    (sq / "alpha" / "CARD.md").write_text(CARD)
     (sq / "alpha" / "SPEC.md").write_text(f"Files: {MODULE}\n")
     (sq / "beta").mkdir()
-    (sq / "beta" / "CARD.md").write_text("## IN: baseline\n\n" + OTHER)
     (sq / "beta" / "SPEC.md").write_text("Files: src/memini/other.py\n")
-    (tmp_path / "capabilities").mkdir()
+    write_version(tmp_path / "capabilities", ROWS, FOLDERS)
     (tmp_path / "capabilities" / "archrag.md").write_text(CAPS)
     repo = tmp_path / "r"
     (repo / "config").mkdir(parents=True)

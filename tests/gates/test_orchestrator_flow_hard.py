@@ -174,13 +174,11 @@ def test_a_regular_expression_is_not_the_builtin_compile() -> None:
 import json  # noqa: E402
 
 from tests.gates.test_orchestrator import AUDIT_PASS, SNEAKY  # noqa: E402
+from tests.gates.version_file import write_version  # noqa: E402
 from tools.orchestrator import audit, reconcile, stages, state  # noqa: E402
 from tools.orchestrator.enqueue import Ticket  # noqa: E402,F401
 
-CARD_FILE = (
-    "## IN: baseline\n\n| Line | Capability | Status | Task | Sent |\n|---|---|---|---|---|\n"
-)
-CARD_FILE += "| A1 | The calc adds two numbers. | not done | - | - |\n"
+ROWS = [("A1", "The calc adds two numbers.", "dev1", "not done")]
 
 
 def _row(
@@ -235,9 +233,8 @@ def test_a_missing_row_or_garbage_fails_closed() -> None:
 
 
 def _ticket(env: dict[str, Any], tmp: Path) -> config.Config:
-    squads = tmp / "squads" / "alpha"
-    squads.mkdir(parents=True)
-    (squads / "CARD.md").write_text(CARD_FILE)
+    (tmp / "squads" / "alpha").mkdir(parents=True)
+    write_version(tmp / "capabilities", ROWS, {"dev1": "alpha"})
     cfg = _cfg(env, cards_dir=str(tmp / "squads"))
     queue = cfg.stages[0].queue
     queue.parent.mkdir(parents=True, exist_ok=True)

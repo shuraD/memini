@@ -110,15 +110,37 @@ def card_ids(text: str, known: Collection[str] | None = None) -> list[str]:
 
 
 def cards(cfg: Config) -> dict[str, Card]:
-    """Return the baseline cards of every squad (``<cards_dir>/<squad>/CARD.md``)."""
+    """Return the baseline lines of the Version (``cfg.version_file``, section ``## baseline``).
+
+    Owner 2026-11-29: the Version is the only requirement list; the squad card files are
+    retired. A line's squad folder is its owner's: the Version's counts table names each owner's
+    folder (``| dev1 llm-tools | ...``); the done flag is the status cell.
+    """
+    if not cfg.version_file.is_file():
+        return {}  # no Version file: no lines (as a missing card folder was)
+    body = cfg.version_file.read_text(encoding="utf-8")
+    folders = dict(re.findall(r"^\|\s*(\w+)\s+([\w-]+)\s*\|", body, re.MULTILINE))
+    section: list[str] = []
+    for chunk in re.split(r"^## ", body, flags=re.MULTILINE):
+        if chunk.partition("\n")[0].strip() == "baseline":
+            section = chunk.splitlines()
     found: dict[str, Card] = {}
-    for path in sorted(cfg.cards_dir.glob("*/CARD.md")):
-        body = path.read_text(encoding="utf-8")
-        start = body.find("## IN: baseline")
-        end = body.find("\n## ", start + 1) if start >= 0 else -1
-        section = body[start : end if end > 0 else len(body)] if start >= 0 else ""
-        for m in _ROW.finditer(section):
-            found[m[1]] = Card(m[1], m[2], path.parent.name, m[3] == "done")
+    header: list[str] = []
+    for row in section:
+        if not row.lstrip().startswith("|"):
+            continue
+        cells = table_cells(row)
+        if cells[0].lower() == "line":
+            header = [h.lower() for h in cells]
+        elif header and re.fullmatch(r"[AIQT]\d+", cells[0]):
+            cell = dict(zip(header, cells, strict=False))
+            owner = cell.get("squad", "")
+            found[cells[0]] = Card(
+                cells[0],
+                cell["capability"],
+                folders.get(owner, owner),
+                cell.get("status") == "done",
+            )
     return found
 
 

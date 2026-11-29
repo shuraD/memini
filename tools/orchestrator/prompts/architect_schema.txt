@@ -8,7 +8,6 @@ Inputs (read only; you change none of them)
 - The skeleton document; its Reads and Writes columns say which row reads and writes each item: $doc_skeleton
 - The flow-merge documents (flows, merges, merges not made, design choices); they were settled before the skeleton: follow them, never decide them again: $pre_documents
 - The Version file (which card line is built in which version): $version_file
-- The cards, one folder per squad: $cards_dir
 - The old code: $old_code
 - The census list the machine keeps: $census
 
