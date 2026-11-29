@@ -338,25 +338,6 @@ def _dispute(cfg: config.Config, text: str) -> moves.Move:
     return moves.get(cfg, move_id)
 
 
-def test_a_reissued_ticket_keeps_the_original_top_caller(cfg: config.Config) -> None:
-    """The Planner rewrites the ticket; the top caller is the original's, not the model's."""
-    move = _dispute(cfg, f"Old text the spec line contradicts.{PARTS} Top caller: {CALLER}.")
-    answer = json.dumps({**json.loads(FIX), "top_caller": "memini.mod:invented"})
-    result = planner.reissue(cfg, move, lambda _prompt: answer)
-    assert result.startswith("reissued"), result
-    ticket = _queued(cfg)["T-9"]
-    assert _top(ticket) == CALLER
-    assert "invented" not in ticket.text
-    assert f'Owner words: "{WORDS}"' in ticket.text
-
-
-def test_a_reissued_ticket_without_a_top_caller_gets_none(cfg: config.Config) -> None:
-    """Nothing is invented: an original with no top caller is reissued with none."""
-    move = _dispute(cfg, "Old text the spec line contradicts." + PARTS)
-    assert planner.reissue(cfg, move, lambda _prompt: FIX).startswith("reissued")
-    assert "Top caller" not in _queued(cfg)["T-9"].text
-
-
 def _batch_failure(cfg: config.Config, slice_text: str) -> str:
     (cfg.repo / "tests" / "unit").mkdir(parents=True, exist_ok=True)
     (cfg.repo / "tests/unit/test_x.py").write_text("def test_y():\n    assert True\n")

@@ -17,7 +17,6 @@ from tools.orchestrator import (
     enqueue,
     moves,
     pipeline,
-    planner,
     skeleton,
     skeletonstage,
     stages,
@@ -188,25 +187,6 @@ def test_the_skeleton_stub_refuses_a_withdrawn_id(
     found = skeletonstage.stub(cfg, "alpha", TASK, MODULE)
     assert any("withdrawn" in f for f in found)
     assert (queue.read_text() if queue.exists() else None) == before
-
-
-def test_the_planner_does_not_reissue_a_withdrawn_task(cfg: config.Config) -> None:
-    """A dispute on a withdrawn task: withdrawn text, no new ticket, no reissued ops row."""
-    withdraw.withdraw(cfg, TASK, "vp-rnd", "dup")
-    move_id = moves.post(
-        cfg,
-        TASK,
-        sender="devops",
-        to="planner",
-        kind="dispute",
-        text="cannot be built",
-        owner_words="owner 2026-11-17: go",
-    )
-    result = planner.reissue(cfg, moves.get(cfg, move_id), lambda _p: pytest.fail("asked"))
-    assert "withdrawn" in result
-    queue = cfg.stages[0].queue
-    assert not queue.exists() or enqueue.read_tickets(queue) == []
-    assert _ops(cfg, "reissued") == []
 
 
 def test_a_withdrawn_task_cannot_be_claimed(cfg: config.Config) -> None:

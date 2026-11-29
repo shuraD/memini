@@ -10,7 +10,6 @@ own different words is not limited; the counter is per task.
 # ruff: noqa: F811
 from __future__ import annotations
 
-import dataclasses
 import json
 from pathlib import Path
 from typing import Any
@@ -26,7 +25,7 @@ from tests.gates.test_orchestrator import (  # noqa: F401  (env is a fixture)
     env,
 )
 from tests.gates.test_orchestrator_enqueue import MODULE, cfg  # noqa: F401  (cfg is a fixture)
-from tests.gates.test_orchestrator_reissue import FIX, PARTS
+from tests.gates.test_orchestrator_reissue import PARTS
 from tests.gates.test_orchestrator_stages import (
     ID,
     PASSING,
@@ -37,7 +36,7 @@ from tests.gates.test_orchestrator_stages import (
 from tests.gates.test_orchestrator_stages import _cfg as _stage_cfg
 from tests.gates.test_orchestrator_stages import _plan as _stage_plan
 from tests.gates.test_orchestrator_stages import env as stage_env  # noqa: F401  (a fixture)
-from tools.orchestrator import config, enqueue, moves, pipeline, planner, specstage, state
+from tools.orchestrator import config, enqueue, moves, pipeline, specstage, state
 
 ROOT = Path(__file__).resolve().parents[2]
 OWN = "owner 2026-11-20 (own words): fix this one thing only"
@@ -62,10 +61,6 @@ def _dispute(
         cfg, task, sender="dev4", to="planner", kind="dispute", text=text, owner_words=w
     )
     return moves.get(cfg, move_id)
-
-
-def _reissue(cfg: config.Config, move: moves.Move) -> str:
-    return planner.reissue(cfg, move, lambda _p: FIX)
 
 
 def _asks(cfg: config.Config, task: str = "T-9") -> list[moves.Move]:
@@ -164,95 +159,6 @@ def test_a_spec_stage_stop_carries_the_standing_words(
 
 
 # ------------------------------------------------------------------------------ the gate
-def test_the_first_dispute_is_reissued_by_itself(cfg: config.Config) -> None:
-    """Rule: round 2 is automatic: a ticket, a `reissued` ledger row, no vp-rnd ask."""
-    result = _reissue(cfg, _dispute(cfg))
-    assert result.startswith("reissued")
-    assert len(_tickets(cfg)) == 1 and "SUPERSEDED" in cfg.stages[0].queue.read_text()
-    assert state.ops_count(cfg, "T-9", "reissued") == 1
-    assert _asks(cfg) == []
-
-
-def test_the_second_dispute_writes_no_ticket_and_asks_vp_rnd_once(cfg: config.Config) -> None:
-    """Rule: at max_rounds 2 the second dispute stops: no ticket, one ask with round text."""
-    _reissue(cfg, _dispute(cfg, text="first failure A"))
-    before = cfg.stages[0].queue.read_text()
-    result = _reissue(cfg, _dispute(cfg, text="second failure B"))
-    assert result.startswith("round limit reached")
-    assert cfg.stages[0].queue.read_text() == before  # nothing written
-    assert state.ops_count(cfg, "T-9", "reissued") == 1
-    (ask,) = _asks(cfg)
-    text = ask["text"]
-    assert "round 3 of max_rounds 2" in text
-    assert "waits for the owner" in text
-    assert "round 1: first failure A" in text and "round 2: second failure B" in text
-    assert "waits for the owner" in (cfg.state_dir / "agent-inbox" / "vp-rnd.md").read_text()
-
-
-def test_a_third_round_needs_one_more_counter_value(cfg: config.Config) -> None:
-    """Rule: with max_rounds 3 the second dispute is reissued and the third escalates."""
-    cfg = dataclasses.replace(cfg, max_rounds=3)
-    assert _reissue(cfg, _dispute(cfg, text="f1")).startswith("reissued")
-    assert _reissue(cfg, _dispute(cfg, text="f2")).startswith("reissued")
-    assert _asks(cfg) == []
-    assert _reissue(cfg, _dispute(cfg, text="f3")).startswith("round limit reached")
-    (ask,) = _asks(cfg)
-    assert "round 4 of max_rounds 3" in ask["text"]
-    assert all(f"round {i}: f{i}" in ask["text"] for i in (1, 2, 3))
-    assert state.ops_count(cfg, "T-9", "reissued") == 2
-
-
-def test_max_rounds_one_never_reissues_by_itself(cfg: config.Config) -> None:
-    """Rule: max_rounds 1 allows no automatic reissue: the first dispute already escalates."""
-    cfg = dataclasses.replace(cfg, max_rounds=1)
-    move = _dispute(cfg, text="f1")
-    before = cfg.stages[0].queue.read_text()
-    assert _reissue(cfg, move).startswith("round limit reached")
-    assert cfg.stages[0].queue.read_text() == before
-    assert state.ops_count(cfg, "T-9", "reissued") == 0
-    assert "round 2 of max_rounds 1" in _asks(cfg)[0]["text"]
-
-
-def test_a_person_with_different_words_is_not_limited_by_the_gate(cfg: config.Config) -> None:
-    """Rule: the gate runs only for the standing words; the owner's words reissue."""
-    _reissue(cfg, _dispute(cfg, text="f1"))
-    assert _reissue(cfg, _dispute(cfg, text="f2")).startswith("round limit reached")
-    for i in range(3):  # far past the limit
-        assert _reissue(cfg, _dispute(cfg, text=f"p{i}", words=OWN)).startswith("reissued")
-    assert len(_asks(cfg)) == 1  # only the gate's own ask
-
-
-def test_each_task_counts_its_own_rounds(cfg: config.Config) -> None:
-    """Rule: a second task's first dispute is reissued while the first task is at its limit."""
-    _reissue(cfg, _dispute(cfg, "T-9", "a1"))
-    assert _reissue(cfg, _dispute(cfg, "T-9", "a2")).startswith("round limit reached")
-    assert _reissue(cfg, _dispute(cfg, "T-8", "b1")).startswith("reissued")
-    assert _asks(cfg, "T-8") == []
-    assert state.ops_count(cfg, "T-8", "reissued") == 1
-    assert "b1" not in _asks(cfg, "T-9")[0]["text"]  # the other task's failure is not history
-
-
-def test_the_history_trims_each_failure_to_200_characters(cfg: config.Config) -> None:
-    """Rule: a long failure appears as `round i: ` plus its first 200 characters only."""
-    _reissue(cfg, _dispute(cfg, text="x" * 300))
-    _reissue(cfg, _dispute(cfg, text="y" * 300))
-    text = _asks(cfg)[0]["text"]
-    assert "round 1: " + "x" * 200 in text and "x" * 201 not in text
-    assert "round 2: " + "y" * 200 in text and "y" * 201 not in text
-
-
-def test_the_escalation_posts_exactly_one_ask_per_dispute(cfg: config.Config) -> None:
-    """Rule: one stopped dispute, one vp-rnd ask (no duplicate move)."""
-    _reissue(cfg, _dispute(cfg, text="f1"))
-    _reissue(cfg, _dispute(cfg, text="f2"))
-    assert len(moves.open_for(cfg, "vp-rnd")) == 1
-
-
-def test_a_dispute_without_words_still_asks_and_does_not_count(cfg: config.Config) -> None:
-    """Rule: empty words keep the old path (ask, no ticket) and never use up a round."""
-    assert _reissue(cfg, _dispute(cfg, words="")) == "no owner words: asked vp-rnd"
-    assert state.ops_count(cfg, "T-9", "reissued") == 0
-    assert _reissue(cfg, _dispute(cfg, text="f")).startswith("reissued")
 
 
 # ------------------------------------------------------------------------------ counters
@@ -295,22 +201,3 @@ def test_the_planner_prompt_asks_for_the_failed_check_to_pass() -> None:
     """Rule: the acceptance wording names the check that failed now passing."""
     text = (ROOT / "tools/orchestrator/prompts/planner_fix.txt").read_text()
     assert "the check that failed now passes" in text
-
-
-def test_a_fix_the_ready_gate_refuses_is_asked_again_with_the_refusal(cfg: config.Config) -> None:
-    """B-orchestrator-046: a refused fix was a dead end (baseline-03-15, -06-02 cited old files
-    by bare path); the Planner now gets one more try that names the refusal."""
-    bad = json.loads(FIX)
-    bad["context"] = "the old tools/extract_entities.py did it"
-    prompts: list[str] = []
-
-    def ask(prompt: str) -> str:
-        prompts.append(prompt)
-        return FIX if "refused by the ready gate" in prompt else json.dumps(bad)
-
-    result = planner.reissue(cfg, _dispute(cfg), ask)
-    assert result.startswith("reissued"), result
-    (again,) = [p for p in prompts if "refused by the ready gate" in p]
-    assert "tools/extract_entities.py does not exist on main" in again
-    always = planner.reissue(cfg, _dispute(cfg, task="T-8"), lambda _p: json.dumps(bad))
-    assert always.startswith("refused by the ready gate")

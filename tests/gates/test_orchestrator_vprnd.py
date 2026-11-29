@@ -6,8 +6,7 @@ from pathlib import Path
 
 import pytest
 from tests.gates.test_orchestrator_enqueue import cfg as enqueue_cfg  # noqa: F401
-from tests.gates.test_orchestrator_reissue import _dispute
-from tools.orchestrator import cli, config, moves, planner, vprnd
+from tools.orchestrator import cli, config, moves, vprnd
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -77,13 +76,3 @@ def test_serving_the_role_answers_the_ask_move(cfg: config.Config) -> None:
     move_id = _ask(cfg, "X-1", "what now")["id"]
     assert moves.serve(cfg, "vp-rnd", cli.HANDLERS["vp-rnd"], once=True) == 1
     assert moves.get(cfg, move_id)["result"] == "escalated to the owner"
-
-
-def test_a_dispute_without_owner_words_posts_an_ask_move_to_vp_rnd(
-    enqueue_cfg: config.Config,  # noqa: F811
-) -> None:
-    move = _dispute(enqueue_cfg, words="")
-    assert planner.reissue(enqueue_cfg, move) == "no owner words: asked vp-rnd"
-    (ask,) = moves.open_for(enqueue_cfg, "vp-rnd")
-    assert (ask["task"], ask["kind"], ask["from"]) == ("T-9", "ask", "planner")
-    assert "cannot be built as written" in ask["text"]

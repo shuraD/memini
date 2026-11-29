@@ -38,14 +38,3 @@ def test_a_refused_recut_waits_for_the_fix_of_its_cause() -> None:
     reason = "refused by the ready gate: dependencies are not acyclic: A -> B -> A"
     assert "ready:cycle" in pause.cause_ids(cfg, reason)
     assert "ready:input" in pause.cause_ids(cfg, "file src/x.py does not exist on main")
-
-
-def test_a_recut_keeps_its_squad_and_order() -> None:
-    """B-orchestrator-062: re-cut tickets lost both labels and went to the wrong squad."""
-    from tools.orchestrator import enqueue  # noqa: PLC0415
-
-    old = "x. Squad: dev4. Top caller: a.b:c. Order: 1.007."
-    assert enqueue.keep_labels(old, "Context: new. Done: ok.").endswith(
-        "Squad: dev4. Order: 1.007."
-    )
-    assert enqueue.keep_labels(old, "Squad: dev2. Order: 2.001.") == "Squad: dev2. Order: 2.001."

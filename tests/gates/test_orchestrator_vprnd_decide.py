@@ -304,21 +304,15 @@ def test_the_decisions_in_the_prompt_are_trimmed_to_the_last_6000_characters(
     assert "NEWEST" in seen[0] and "OLDEST" not in seen[0]
 
 
-@pytest.mark.parametrize("name", ["vprnd", "planner_validate"])
-def test_the_new_prompt_files_render_with_no_placeholder_left(
-    cfg: config.Config, name: str
-) -> None:
+def test_the_vprnd_prompt_renders_with_no_placeholder_left(cfg: config.Config) -> None:
+    name = "vprnd"
     """Rule: every $placeholder of the shipped prompt is filled by the code's keywords."""
     raw = (cfg.prompts_dir / f"{name}.txt").read_text()
     names = set(re.findall(r"\$(\w+)", raw))
     values = {n: f"<<{n}>>" for n in names}
     out = engine.render(cfg, name, **values)
     assert all(f"<<{n}>>" in out for n in names) and "$" not in out
-    assert names == (
-        {"task", "kind", "text", "cards", "decisions"}
-        if name == "vprnd"
-        else {"ticket", "failure", "cards", "versions"}
-    )
+    assert names == {"task", "kind", "text", "cards", "decisions"}
 
 
 def test_the_vprnd_prompt_asks_for_one_json_object_and_names_both_tiers(cfg: config.Config) -> None:

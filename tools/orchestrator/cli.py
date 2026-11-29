@@ -136,7 +136,7 @@ def _deps(entry: state.QueueEntry) -> tuple[str, ...]:
 HANDLERS: dict[str, dict[str, moves.Handler]] = {
     "qa": {"test_review": pipeline.review_move},
     "planner": {
-        "dispute": planner.reissue,
+        "dispute": planner.dispute,
         "batch_failure": planner.batch_fix,
         "drift_fix": planner.drift_fix,
         "doc_review": docfix.review,

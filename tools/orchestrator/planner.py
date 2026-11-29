@@ -35,7 +35,6 @@ from tools.orchestrator import (
     gitops,
     moves,
     pause,
-    reconcile,
     skeleton,
     specstage,
     stages,
@@ -330,44 +329,6 @@ def plan(
     return lines
 
 
-def _supersede(cfg: Config, old: enqueue.Ticket, reason: str, move_id: str) -> None:
-    """Comment out the task's lines, release its records; a sealed spec and hold-out are kept.
-
-    Gate (owner 2026-11-29, B-orchestrator-064): a re-cut never sets a sealed spec and its
-    hidden tests aside; the spec stage keeps them and hands them on unchanged (``keep_sealed``).
-    Only an unsealed spec (no spec file or no hold-out) is renamed ``*.superseded-<move>``.
-    """
-    task_id = old.id
-    item = stages.StageItem(task_id, old.module, (), (), "")
-    spec_file = specstage.spec_path(cfg, item)
-    sealed = spec_file.is_file() and gates.has_holdout(cfg, task_id)
-    for old_path in () if sealed else (spec_file, gates.holdout_dir(cfg, task_id)):
-        if old_path.exists():
-            old_path.rename(old_path.with_name(f"{old_path.name}.superseded-{move_id}"))
-    for path in reconcile.queue_files(cfg):
-        lines = path.read_text(encoding="utf-8").splitlines()
-        if not any(x.split(" ", 1)[0] == task_id for x in lines):
-            continue
-        marked = [
-            f"# SUPERSEDED ({reason}) {x}" if x.split(" ", 1)[0] == task_id else x for x in lines
-        ]
-        with state.locked(cfg.state_dir / "locks" / f"queue-{path.name}.lock"):
-            path.write_text("\n".join(marked) + "\n", encoding="utf-8")
-    for stage in cfg.stages:  # a stage that already passed the ticket must take the new one
-        rec = stages.StageState(cfg, stage.name)
-        if sealed and stage is cfg.stages[0]:
-            continue  # the gate: the sealed spec stays done (keep_sealed below)
-        if rec.status(task_id) not in (None, stages.WITHDRAWN):
-            rec.set(task_id, stages.RELEASED, reason)
-    st = state.State(cfg)
-    if st.task(task_id) is not None and not stages.is_withdrawn(cfg, task_id):
-        st.update(task_id, "released", reason=reason)
-    # the disputed run keeps its worktree and branch: the new ticket's run must find none
-    gitops.set_aside(cfg.repo, cfg.worktrees_dir, cfg.branch_prefix, task_id, f"sup-{move_id}")
-    if sealed:
-        keep_sealed(cfg, task_id, old.module, enqueue.part(old.text, enqueue.SQUAD), reason)
-
-
 def keep_sealed(cfg: Config, task_id: str, module: str, squad: str, reason: str) -> bool:
     """Mark a sealed spec done and hand it to the code queue unchanged; False if not sealed.
 
@@ -412,203 +373,23 @@ def restore(
     return f"{task_id}: restored {old_spec.name}"
 
 
-def _verdict(
-    cfg: Config, move: moves.Move, old: enqueue.Ticket, ask: Callable[[str], str] | None
-) -> tuple[str, str]:
-    """Ask the model once whether the ticket matches its version and cards; log the verdict.
+def dispute(cfg: Config, move: moves.Move) -> str:
+    """Serve a ``dispute`` move: record it for the owner; no ticket, spec or hold-out changes.
 
-    Returns ``(verdict, reason)``; raises on a model error or an unusable answer.
-    """
-    ids, card_lines = enqueue.card_text(cfg, old.text)
-    try:
-        version = docfix.versions(cfg)
-    except OSError:
-        version = {}
-    known = enqueue.cards(cfg)
-    where = "\n".join(
-        f"{i}: version {version.get(i, 'unknown (VERSIONS.md could not be read)')}, "
-        f"squad {known[i].squad}"
-        for i in ids
-    )
-    prompt = engine.render(
-        cfg,
-        "planner_validate",
-        ticket=old.text,
-        failure=move["text"],
-        cards=card_lines or "none",
-        versions=where or "none",
-    )
-    found = re.findall(r"\{.*\}", (ask or (lambda q: _ask(cfg, q)))(prompt), re.DOTALL)
-    verdict = json.loads(found[0])
-    kind, reason = verdict["verdict"], str(verdict["reason"]).strip()
-    if kind not in ("slicing", "scope"):
-        kind = "ok"
-    state.ops_log(cfg, move["task"], "ticket_validated", f"{kind}: {reason}")
-    return str(kind), reason
-
-
-def _crosses_squads(cfg: Config, ticket: enqueue.Ticket) -> bool:
-    """Return True when the cards the ticket names belong to more than one squad."""
-    known = enqueue.cards(cfg)
-    return len({known[i].squad for i in enqueue.card_ids(ticket.text, known) if i in known}) > 1
-
-
-def _validate(
-    cfg: Config, move: moves.Move, old: enqueue.Ticket, ask: Callable[[str], str] | None
-) -> str:
-    """Check the ticket against its version and cards; on slicing or scope ask a deciding role.
-
-    A slicing fault of a ticket that crosses squads goes to the architect, every other one to
-    vp-rnd. Returns ``<verdict>, asked <role>``, or ``""`` when the reissue goes on (the verdict
-    is ok, or there was an error or an unusable answer).
+    Owner 2026-11-29 (B-orchestrator-067): "Planner re-cut (after a coder dispute) ... currently
+    remove all these". The flow Version -> cards -> skeleton -> slice -> ticket -> spec is
+    changed only with the owner's permission.
     """
     task = move["task"]
-    try:
-        kind, reason = _verdict(cfg, move, old, ask)
-    except (OSError, ValueError, KeyError, IndexError, TypeError):
-        return ""
-    if kind == "ok":
-        return ""
-    cut = kind == "slicing" and "architect" in cfg.roles and _crosses_squads(cfg, old)
-    to = "architect" if cut else "vp-rnd"
-    text = f"{kind}: {reason} | failure: {move['text']}"
-    agent_inbox.notify(cfg, to, f"{task}: {text}", "planner")
-    moves.post(cfg, task, sender="planner", to=to, kind="ask", text=text)
-    return f"{kind}, asked {to}"
-
-
-_CHECKED_CHARS = 300
-
-
-def reissue(  # noqa: PLR0911
-    cfg: Config, move: moves.Move, ask: Callable[[str], str] | None = None
-) -> str:
-    """Serve a ``dispute`` move: write the D3 change ticket and send it to QA's ready review.
-
-    The owner's words come with the move; without them nothing is written and vp-rnd is asked.
-    At the round limit no ticket is written either: the ticket is validated first and the
-    verdict goes to vp-rnd (and on to the owner) with the ask.
-    Returns the move's result line.
-    """
-    task, p = move["task"], move["payload"]
-    words = str(p.get("owner_words", "")).strip()
-    if not words:
-        why = (
-            f"{task}: cannot be built as written ({move['text']}); a ticket needs the owner's words"
-        )
-        agent_inbox.notify(cfg, "vp-rnd", why, "planner")
-        moves.post(cfg, task, sender="planner", to="vp-rnd", kind="ask", text=why)
-        return "no owner words: asked vp-rnd"
-    if stages.is_withdrawn(cfg, task):
-        return f"{task} is withdrawn: nothing is reissued"
-    # rounds burned by pipeline bugs do not count after an owner-approved re-send (B-060)
-    since = str(p.get("rounds_since", ""))
-    done = sum(1 for r in state.ops_rows(cfg, task, "reissued") if str(r.get("at", "")) >= since)
-    machine = words == cfg.standing_reissue_words or words.startswith(
-        ("vp-rnd decision", "architect decision")
-    )
-    queue = cfg.stages[0].queue
-    old = next((t for t in enqueue.read_tickets(queue) if t.id == task), None)
-    if machine and done >= cfg.max_rounds - 1:
-        # the Planner looks at the cause first; an error there never opens the round gate
-        try:
-            if old is None:
-                raise ValueError(f"{task} has no ticket in {queue.name}")
-            checked = ": ".join(_verdict(cfg, move, old, ask))
-        except Exception as exc:
-            checked = f"failed: {exc}"
-        checked = " ".join(checked.split())[:_CHECKED_CHARS].rstrip(".")
-        rounds = [
-            f"round {i}: {m['text'][:200]}"
-            for i, m in enumerate(moves.for_task(cfg, task, "dispute"), 1)
-        ]
-        why = (
-            f"{task}: round {done + 2} of max_rounds {cfg.max_rounds}, no ticket written; "
-            f"it now waits for the owner. Planner validation: {checked}. "
-            "Failures so far: " + " | ".join(rounds)
-        )
-        agent_inbox.notify(cfg, "vp-rnd", why, "planner")
-        moves.post(cfg, task, sender="planner", to="vp-rnd", kind="ask", text=why)
-        return "round limit reached: asked vp-rnd, waits for the owner"
-    if old is None:
-        return f"{task} has no ticket in {queue.name}"
-    if machine and not p.get("validated"):
-        asked = _validate(cfg, move, old, ask)
-        if asked:
-            return f"validated: {asked}"
-    found: list[str] = []
-    for _ in range(2):  # a fix the ready gate refuses gets one more try with the refusal
-        said = _reissue(cfg, move, old, queue=queue, words=words, ask=ask, refused=found)
-        if isinstance(said, str):
-            return said
-        found = said
-    reason = "the corrected ticket was refused twice by the ready gate: " + "; ".join(found)
-    causes = pause.cause_ids(cfg, reason)
-    if causes:
-        # B-061: a pipeline cause: the ticket waits for its fix, whose Fixes-Cause commit sends
-        # this dispute again by itself (no hand re-send)
-        pause.wait_causes(cfg, task, causes, stage=pause.DISPUTE)
-        state.State(cfg).update(task, pause.WAITING, reason=f"waits for {', '.join(causes)}")
-    else:  # B-060: an unknown refusal stops for the owner, visibly
-        state.State(cfg).update(task, "needs_review", reason=reason[:1000])
-        state.inbox_append(cfg, task, "needs the owner", 2, reason[:1500])
-    return "refused by the ready gate: " + "; ".join(found)
-
-
-def _reissue(
-    cfg: Config,
-    move: moves.Move,
-    old: enqueue.Ticket,
-    *,
-    queue: Path,
-    words: str,
-    ask: Callable[[str], str] | None,
-    refused: list[str],
-) -> str | list[str]:
-    """Ask the Planner for a fix and queue it; return the outcome, or the ready gate's refusal."""
-    task = move["task"]
-    reason = move["text"]
-    if refused:  # B-orchestrator-046: a refused fix was a dead end; the Planner sees why
-        reason += "\n" + engine.render(cfg, "planner_fix_refused", refused="; ".join(refused))
-    prompt = engine.render(cfg, "planner_fix", ticket=old.text, reason=reason, owner_words=words)
-    try:
-        fix = json.loads(
-            re.findall(r"\{.*\}", (ask or (lambda q: _ask(cfg, q)))(prompt), re.DOTALL)[0]
-        )
-        text = enqueue.fix_text(
-            cfg,
-            str(fix["change"]),
-            list(fix.get("remove_names", [])),
-            list(fix.get("renames", [])),
-            words,
-            touches=list(fix.get("touches", [])),
-            context=str(fix["context"]),
-            acceptance=[str(a) for a in fix["acceptance"]],
-            done=str(fix["done"]),
-            top_caller=enqueue.part(old.text, enqueue.TOP_CALLER),  # the original's, kept
-        )
-    except (ValueError, KeyError, IndexError, TypeError) as exc:
-        return f"the Planner answer is not a usable fix: {exc}"
-    text = enqueue.cite_old_paths(cfg, text)  # B-060: before the first check too
-    text = enqueue.keep_labels(old.text, text)  # B-062: the squad and the split's order stay
-    ticket = enqueue.Ticket(task, old.module, old.deps, old.sources, text)
-    others = [t for t in enqueue.read_tickets(queue) if t.id != task]
-    found = enqueue.problems(cfg, ticket, others)
-    if found:
-        return found
-    _supersede(cfg, old, f"cannot be built as written, move {move['id']}", move["id"])
-    _, found = enqueue.enqueue(
+    state.inbox_append(
         cfg,
-        task_id=task,
-        module=old.module,
-        deps=old.deps,
-        sources=old.sources.split(",") if old.sources else (),
-        text=enqueue.cite_old_paths(cfg, text),  # B-060: old files are cited, not inputs
+        task,
+        "needs the owner",
+        2,
+        f"dispute of {task} (move {move['id']}): {move['text']}"[:1500],
     )
-    state.ops_log(
-        cfg, task, "reissued", f"D3 change ticket for QA's ready review, move {move['id']}"
-    )
-    return "reissued: " + ("; ".join(found) if found else "queued for QA's ready review")
+    state.ops_log(cfg, task, "dispute_for_owner", f"move {move['id']}")
+    return "waiting for the owner: the dispute is in the owner inbox, nothing is changed"
 
 
 _OWNER_WORDS = re.compile(r'Owner words: "(.*?)"')

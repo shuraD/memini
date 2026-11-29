@@ -150,21 +150,6 @@ def table_cells(row: str) -> list[str]:
     return [c.strip().replace("\\|", "|") for c in _BAR.split(row.strip().strip("|"))]
 
 
-def keep_labels(old_text: str, new_text: str) -> str:
-    """Return ``new_text`` with the ``Squad:`` and ``Order:`` parts of ``old_text`` it lacks.
-
-    B-orchestrator-062: a re-cut ticket lost both, so it went to the default coding queue (not
-    its squad's) and no wave limit could place it; the squad and the split's order are the
-    approved split's, never the planner's to drop.
-    """
-    out = new_text.rstrip()
-    for label in (SQUAD, schedule.ORDER):
-        kept = (part(old_text, label).split() or [""])[0].rstrip(".,;")
-        if kept and not part(new_text, label):
-            out = f"{out.rstrip('.')}. {label}: {kept}."
-    return out
-
-
 def cite_old_paths(cfg: Config, text: str) -> str:
     """Return ``text`` with each bare path that exists only in the old code written as a citation.
 
