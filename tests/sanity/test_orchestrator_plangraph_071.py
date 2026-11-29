@@ -66,7 +66,7 @@ def test_parse_builds_the_nodes_and_relationships(tmp_path: Path) -> None:
     assert (leaf["origin"], leaf["origin_path"]) == ("REUSE", "src/a/n.py:leaf")
     assert d["CALLS"] == [("X1", "X2")]  # X2 is used by X1, so X1 calls X2
     assert d["SERVES"] == [("X1", "A1"), ("X2", "A1"), ("X2", "A2")]
-    assert d["IMPLEMENTED_BY"] == [("X1", "t-01"), ("X2", "t-01")]
+    assert d["IMPLEMENTED_BY"] == [("X1", "t-01", "functions"), ("X2", "t-01", "shared")]
     assert [t["id"] for t in d["Test"]] == ["t-01/test_x.py"]
     assert d["Test"][0]["title"] == "Run works."
     assert d["TESTS"] == [("t-01/test_x.py", "X1"), ("t-01/test_x.py", "X2")]
@@ -102,4 +102,30 @@ def test_rewrite_regenerates_only_the_function_rows() -> None:
     assert "| X1 | f.py | run | def run() | A2, A1 | a:run | - | - | - | note |" in new
     assert new.count(row) == 1 and new.endswith(f"## Flows\n\n{row}\n")  # the Flows copy is kept
     assert "| X9 |" in new and "| X2 |" in new
-    assert "only in the skeleton (kept): X9" in notes[0] and "(added): X2" in notes[1]
+    assert "only in the file (kept): X9" in notes[0] and "(added): X2" in notes[1]
+
+
+def test_ticket_cells_rebuild_the_cards_from_the_functions_and_keep_a_closing_ticket_cards() -> (
+    None
+):
+    base = {
+        "flow": "a:run",
+        "squad": "dev1",
+        "wave": 1,
+        "depends": "-",
+        "name": "N",
+        "order": "1.001",
+    }
+    tickets = [
+        {**base, "id": "t-01", "critical": True},
+        {**base, "id": "t-E2E", "order": "1.002", "squad": "", "cards": ["Z9"], "critical": False},
+    ]
+    impl = [
+        {"f": "X2", "n": "b", "t": "t-01", "col": "shared", "p": 2},
+        {"f": "X1", "n": "a", "t": "t-01", "col": "functions", "p": 1},
+    ]
+    cells = plangraph.ticket_cells(tickets, impl, {"X1": ["A1", "A2"], "X2": ["A2", "A3"]})
+    assert cells["t-01"] == [
+        "1.001 *", "a:run", "dev1", "t-01: N", "X1 a", "A1, A2, A3", "X2 b", "-", "-", "1",
+    ]  # fmt: skip
+    assert cells["t-E2E"][2:] == ["-", "t-E2E: N", "-", "Z9", "-", "-", "-", "1"]

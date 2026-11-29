@@ -10,13 +10,15 @@ from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Iterable, Mapping
+import shlex
+import tempfile
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
 from neo4j import GraphDatabase
 
-from tools.orchestrator import split
+from tools.orchestrator import schedule, skeleton, split
 from tools.orchestrator.config import Config, Store
 from tools.orchestrator.enqueue import table_cells
 
@@ -37,6 +39,13 @@ COLUMNS = (
     "Note",
 )
 COLUMN_KEYS = ("id", "file", "name", "signature", "cards", "top", "used", "reads", "writes", "note")
+TICKET_COLS = {
+    "functions": 4,
+    "cards": 5,
+    "shared": 6,
+    "db": 7,
+    "depends": 8,
+}  # split table columns
 LIST_PROPS = ("libraries", "top_callers", "reads", "writes")  # Function properties that are lists
 SET_PROPS = (  # the Function properties plan-set may change (id and file carry relationships)
     "name", "signature", "description", "type", "origin", "origin_path", *LIST_PROPS,
@@ -106,7 +115,9 @@ def parse(cfg: Config, version: str = "baseline") -> dict[str, list[Any]]:
             )
     skel = cfg.skeleton.dir / cfg.skeleton.documents["skeleton"].format(scope=version)
     rows = function_rows(skel.read_text(encoding="utf-8"))
-    _, _, lines = split.read(split.document(cfg, version))
+    sp = split.document(cfg, version)
+    cells = skeleton.table(sp, split.HEADER)
+    lines = [split._line(sp, c) for c in cells]
     tops = {t for r in rows for t in _items(r["top"])} | {x.flow for x in lines}
     for r in rows:
         key = f"{_module(r['file'])}:{r['name']}"
@@ -132,22 +143,28 @@ def parse(cfg: Config, version: str = "baseline") -> dict[str, list[Any]]:
         out[CALLS] += [(x, r["id"]) for x in _items(r["used"])]
     out[FILE] = [{"path": p} for p in dict.fromkeys(r["file"] for r in rows)]
     out[IN] = [(r["id"], r["file"]) for r in rows]
-    for x in lines:
-        if x.ticket:
-            out[TICKET].append(
-                {
-                    "id": x.ticket,
-                    "name": x.name,
-                    "squad": x.squad,
-                    "order": x.label,
-                    "wave": x.wave,
-                    "status": "unknown",
-                }
-            )
-            out[IMPLEMENTED_BY] += [(f, x.ticket) for f in x.functions]
+    for x, c in zip(lines, cells, strict=True):
+        if not x.ticket:
+            continue
+        t = {
+            "id": x.ticket,
+            "name": x.name,
+            "squad": x.squad,
+            "order": x.label,
+            "wave": x.wave,
+            "status": "unknown",
+            "flow": x.flow,
+            "depends": c[TICKET_COLS["depends"]],
+            "critical": "*" in c[0],
+        }
+        if not x.functions:
+            t["cards"] = list(x.cards)  # a closing ticket has no function to serve the cards
+        out[TICKET].append(t)
+        for col, i in ((n, TICKET_COLS[n]) for n in ("functions", "shared", "db")):
+            out[IMPLEMENTED_BY] += [(f.split()[0], x.ticket, col) for f in split._items(c[i])]
     out[TICKET] = list({t["id"]: t for t in out[TICKET]}.values())
     by_ticket: dict[str, list[str]] = {}
-    for f, t in out[IMPLEMENTED_BY]:
+    for f, t, _ in out[IMPLEMENTED_BY]:
         by_ticket.setdefault(t, []).append(f)
     for p in sorted(cfg.holdout_dir.glob("*/test_*.py")):
         if re.search(r"\.superseded-|\.old-|^retired-", p.parent.name):
@@ -169,13 +186,14 @@ _ENDS = {
 
 
 def cypher(name: str) -> str:
+    # a relationship keeps pos (the cell order of its source) and col (a ticket's column)
     """Return the MERGE statement of a node label or relationship name (rows in ``$rows``)."""
     if name in KEY:
         return f"UNWIND $rows AS r MERGE (n:{name} {{{KEY[name]}: r.{KEY[name]}}}) SET n += r"
     a, b = _ENDS[name]
     return (
         f"UNWIND $rows AS x MATCH (a:{a} {{{KEY[a]}: x.a}}) MATCH (b:{b} {{{KEY[b]}: x.b}}) "
-        f"MERGE (a)-[r:{name}]->(b) SET r.pos = x.pos"  # pos: the cell order of the skeleton
+        f"MERGE (a)-[r:{name}]->(b) SET r.pos = x.pos, r.col = x.col"
     )
 
 
@@ -202,7 +220,10 @@ def load(driver: Any, data: Mapping[str, list[Any]]) -> dict[str, int]:
             rows = (
                 data[name]
                 if name in KEY
-                else [{"a": a, "b": b, "pos": i} for i, (a, b) in enumerate(data[name])]
+                else [
+                    {"a": e[0], "b": e[1], "pos": i, "col": (e[2:] or (None,))[0]}
+                    for i, e in enumerate(data[name])
+                ]
             )
             s.run(cypher(name), rows=rows)
             sent[name] = len(rows)
@@ -290,30 +311,42 @@ def graph_rows(driver: Any) -> list[dict[str, str]]:
 
 
 def rewrite(text: str, rows: list[dict[str, str]]) -> tuple[str, list[str]]:
-    """Return the skeleton text with only the "## Function rows" table rows regenerated.
+    """Return the skeleton text with only the "## Function rows" table rows regenerated."""
+    lines = {r["id"]: _row(r) for r in rows}
+    return _rewrite(text, "Function rows", "Id", lines, lambda c: c[0])
 
-    Every other line stays as it was. A row only the skeleton has is kept and reported; a row only
+
+def _rewrite(
+    text: str, title: str, head: str, want: Mapping[str, str], ident: Callable[[list[str]], str]
+) -> tuple[str, list[str]]:
+    """Return ``text`` with the rows of the ``## <title>`` table replaced by ``want`` (by id).
+
+    Every other line stays as it was. A row only the file has is kept and reported; a row only
     the graph has is added after the last row of the section and reported.
     """
-    want = {r["id"]: r for r in rows}
     out: list[str] = []
     seen: set[str] = set()
     inside, last = False, 0
+
+    def add_new() -> None:
+        if inside and want.keys() - seen:
+            out[last + 1 : last + 1] = [want[i] for i in sorted(want.keys() - seen)]
+
     for line in text.split("\n"):
         if line.startswith("## "):
-            if inside and want.keys() - seen:  # the section ends: add the graph-only rows
-                out[last + 1 : last + 1] = [_row(want[i]) for i in sorted(want.keys() - seen)]
-            inside = line.startswith("## Function rows")
+            add_new()
+            inside = line.startswith(f"## {title}")
         cells = table_cells(line) if inside and line.startswith("|") else []
-        if len(cells) == len(COLUMN_KEYS) and cells[0] in want:
-            seen.add(cells[0])
-            line = _row(want[cells[0]])  # noqa: PLW2901
+        if len(cells) == len(COLUMN_KEYS) and cells[0] != head and not set(cells[0]) <= set("-: "):
+            seen.add(ident(cells))
+            if ident(cells) in want:
+                line = want[ident(cells)]  # noqa: PLW2901
         if inside and len(cells) == len(COLUMN_KEYS):
             last = len(out)
         out.append(line)
-    old = {r["id"] for r in function_rows(text)}
-    notes = [f"only in the skeleton (kept): {', '.join(sorted(old - want.keys())) or 'none'}"]
-    notes.append(f"only in the graph (added): {', '.join(sorted(want.keys() - old)) or 'none'}")
+    add_new()
+    notes = [f"only in the file (kept): {', '.join(sorted(seen - want.keys())) or 'none'}"]
+    notes.append(f"only in the graph (added): {', '.join(sorted(want.keys() - seen)) or 'none'}")
     return "\n".join(out), notes
 
 
@@ -325,22 +358,136 @@ def _flat(text: str) -> list[str]:
     return [re.sub(r"\s*\|\s*", "|", x.strip()) for x in text.split("\n")]
 
 
+def _report(out: Path, text: str, new: str, notes: list[str]) -> list[str]:
+    differ = [
+        i + 1 for i, (a, b) in enumerate(zip(_flat(text), _flat(new), strict=False)) if a != b
+    ]
+    first = f" (first: {', '.join(map(str, differ[:10]))})" if differ else ""
+    return [
+        f"export {out}: byte-identical {text == new}; lines differing (cell whitespace "
+        f"ignored) {len(differ)}{first}",
+        *notes,
+    ]
+
+
 def export(driver: Any, skeleton: Path, out: Path) -> list[str]:
     """Write a copy of ``skeleton`` with its function rows regenerated from the graph; compare."""
     text = skeleton.read_text(encoding="utf-8")
     new, notes = rewrite(text, graph_rows(driver))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(new, encoding="utf-8")
-    differ = [
-        i + 1 for i, (a, b) in enumerate(zip(_flat(text), _flat(new), strict=False)) if a != b
+    return _report(out, text, new, notes)
+
+
+def ticket_cells(
+    tickets: list[dict[str, Any]], impl: list[dict[str, Any]], cards: Mapping[str, list[str]]
+) -> dict[str, list[str]]:
+    """Return the ten cells of each ticket's row of the split table, by ticket id.
+
+    The three function columns come from IMPLEMENTED_BY (by ``col``, in ``pos`` order). The
+    Cards cell is not stored on a ticket with functions: it is its functions' SERVES in order.
+    """
+    out = {}
+    for t in tickets:
+        mine = sorted((e for e in impl if e["t"] == t["id"]), key=lambda e: e["p"])
+        col = {c: [f"{e['f']} {e['n']}" for e in mine if e["col"] == c] for c in TICKET_COLS}
+        fns = [e["f"] for e in mine]
+        have = list(dict.fromkeys(c for f in fns for c in cards.get(f, [])))
+        order = f"{t['order']} *" if t.get("critical") else t["order"]
+        out[t["id"]] = [
+            order, t["flow"], t["squad"] or "-", f"{t['id']}: {t['name']}", _join(col["functions"]),
+            _join(have if fns else t.get("cards", [])), _join(col["shared"]), _join(col["db"]),
+            t["depends"], str(t["wave"]),
+        ]  # fmt: skip
+    return out
+
+
+def graph_tickets(driver: Any) -> dict[str, list[str]]:
+    """Return the ten cells of every Ticket of the graph, by ticket id."""
+    with driver.session() as s:
+        tickets = [dict(r["t"]) for r in s.run(f"MATCH (t:{TICKET}) RETURN t")]
+        impl = [
+            dict(r)
+            for r in s.run(
+                f"MATCH (f:{FUNCTION})-[r:{IMPLEMENTED_BY}]->(t:{TICKET}) "
+                "RETURN f.id AS f, f.name AS n, t.id AS t, r.col AS col, coalesce(r.pos, 0) AS p"
+            )
+        ]
+        cards: dict[str, list[str]] = {}
+        serves = s.run(
+            f"MATCH (f:{FUNCTION})-[r:{SERVES}]->(v) RETURN f.id AS f, v.id AS v, r.pos AS p"
+        )
+        for r in sorted(serves, key=lambda r: (r["p"] is None, r["p"])):
+            cards.setdefault(r["f"], []).append(r["v"])
+    return ticket_cells(tickets, impl, cards)
+
+
+def _ticket_row(cells: list[str]) -> str:
+    return "| " + " | ".join(_esc(c) for c in cells) + " |"
+
+
+def export_split(driver: Any, split_doc: Path, out: Path) -> list[str]:
+    """Write a copy of ``split_doc`` with its "## Tickets" rows regenerated from the graph."""
+    text = split_doc.read_text(encoding="utf-8")
+    want = {i: _ticket_row(c) for i, c in graph_tickets(driver).items()}
+    new, notes = _rewrite(
+        text, "Tickets", split.HEADER[0], want, lambda c: c[3].partition(":")[0].strip()
+    )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(new, encoding="utf-8")
+    return _report(out, text, new, notes)
+
+
+def queue_lines(cfg: Config, driver: Any, version: str = "baseline") -> dict[str, str]:
+    """Return each ticket's queue line (as ``enqueue`` writes it), its text rendered from the graph.
+
+    The function rows and the ticket cells come from the graph; the text is made by the split's
+    own ``_enqueue_args`` (its template), so a ticket reads as ``plan`` would queue it.
+    """
+    doc = cfg.skeleton.dir / cfg.skeleton.documents["skeleton"].format(scope=version)
+    path = split.document(cfg, version)
+    base, _ = rewrite(doc.read_text(encoding="utf-8"), graph_rows(driver))
+    rows = graph_tickets(driver)
+    lines = sorted(
+        (split._line(path, c) for c in rows.values()),
+        key=lambda x: schedule.order_key(f"{schedule.ORDER}: {x.label}"),
+    )
+    out: dict[str, str] = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / doc.name
+        copy.write_text(base, encoding="utf-8")
+        for top in dict.fromkeys(x.flow for x in lines):
+            args = split._enqueue_args(cfg, top, copy, path, [x for x in lines if x.flow == top])
+            for tid, a in args.items():
+                parts = (
+                    tid,
+                    a["module"],
+                    ",".join(a["deps"]) or "-",
+                    ",".join(a["sources"]),
+                    a["text"],
+                )
+                out[tid] = " ".join(shlex.quote(x) for x in parts)
+    return out
+
+
+def compare_lines(made: Mapping[str, str], original: Path) -> list[str]:
+    """Compare the made queue lines with an original queue file, by ticket id."""
+    old = {shlex.split(x)[0]: x for x in original.read_text(encoding="utf-8").splitlines() if x}
+    differ = sorted(i for i in old.keys() & made.keys() if old[i] != made[i])
+    report = [
+        f"against {original.name}: equal {len(old.keys() & made.keys()) - len(differ)}, "
+        f"differ {len(differ)}, missing in the graph {len(old.keys() - made.keys())}, "
+        f"only in the graph {len(made.keys() - old.keys())}"
     ]
-    same_rows = function_rows(text) == function_rows(new)
-    first = f" (first: {', '.join(map(str, differ[:10]))})" if differ else ""
-    return [
-        f"export {out}: function rows equal {same_rows}; lines differing (cell whitespace "
-        f"ignored) {len(differ)}{first}",
-        *notes,
-    ]  # fmt: skip
+    for i in differ[:3]:
+        a, b = old[i], made[i]
+        n = next(
+            (k for k, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), min(len(a), len(b))
+        )
+        report.append(
+            f"{i}: differ at char {n}: original {a[n - 20 : n + 40]!r} graph {b[n - 20 : n + 40]!r}"
+        )
+    return report
 
 
 def set_property(driver: Any, fid: str, prop: str, value: str, words: str) -> tuple[Any, Any]:

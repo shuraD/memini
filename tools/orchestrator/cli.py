@@ -412,9 +412,25 @@ def _cmd_plan_check(cfg: config.Config, args: argparse.Namespace) -> int:
 
 
 def _cmd_plan_export(cfg: config.Config, args: argparse.Namespace) -> int:
-    """Write a copy of a skeleton whose function rows come from the plan graph; compare it."""
+    """Write a copy of a skeleton or split whose table rows come from the plan graph; compare."""
+    if bool(args.skeleton) == bool(args.split):
+        print("plan-export: give exactly one of --skeleton and --split", file=sys.stderr)
+        return 2
     driver = plangraph.connect(os.environ, cfg.inventory.stores)
-    print("\n".join(plangraph.export(driver, args.skeleton, args.out)))
+    if args.skeleton:
+        print("\n".join(plangraph.export(driver, args.skeleton, args.out)))
+    else:
+        print("\n".join(plangraph.export_split(driver, args.split, args.out)))
+    return 0
+
+
+def _cmd_plan_tickets(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Write each ticket's queue line, its text rendered from the plan graph (queues untouched)."""
+    made = plangraph.queue_lines(cfg, plangraph.connect(os.environ, cfg.inventory.stores))
+    args.out.write_text("".join(f"{x}\n" for x in made.values()), encoding="utf-8")
+    print(f"plan-tickets: {len(made)} tickets written to {args.out}")
+    if args.against:
+        print("\n".join(plangraph.compare_lines(made, args.against)))
     return 0
 
 
@@ -1581,8 +1597,12 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     add("plan-import", "the plan graph (proof): import the baseline into the plan database")
     add("plan-check", "the plan graph: four gap checks (read only)")
     pe = add("plan-export", "the plan graph: write the skeleton's function table from the graph")
-    pe.add_argument("--skeleton", type=Path, required=True, help="the skeleton file to copy")
+    pe.add_argument("--skeleton", type=Path, help="the skeleton file to copy (function rows)")
+    pe.add_argument("--split", type=Path, help="the split file to copy (ticket rows)")
     pe.add_argument("--out", type=Path, required=True)
+    pt = add("plan-tickets", "the plan graph: each ticket's queue line, rendered from the graph")
+    pt.add_argument("--out", type=Path, required=True)
+    pt.add_argument("--against", type=Path, help="an original queue file to compare by ticket id")
     ps = add("plan-set", "the plan graph: set one property of one function (owner words required)")
     ps.add_argument("id")
     ps.add_argument("property")
@@ -1733,6 +1753,7 @@ _COMMANDS = {
     "plan-check": _cmd_plan_check,
     "plan-export": _cmd_plan_export,
     "plan-set": _cmd_plan_set,
+    "plan-tickets": _cmd_plan_tickets,
     "split": _cmd_split,
     "split-approve": _cmd_split_approve,
     "ready": _cmd_ready,
