@@ -33,6 +33,7 @@ from tools.orchestrator import (
     moves,
     pause,
     pipeline,
+    plangraph,
     planner,
     planstage,
     reconcile,
@@ -392,6 +393,32 @@ def _cmd_plan(cfg: config.Config, args: argparse.Namespace) -> int:
         raise ValueError(msg)
     for line in lines:
         print(line)
+    return 0
+
+
+def _cmd_plan_import(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Load the plan graph (a proof) from VERSIONS, the skeleton, the split and the hold-outs."""
+    driver = plangraph.connect(os.environ, cfg.inventory.stores)
+    sent = plangraph.load(driver, plangraph.parse(cfg))
+    print("sent:", ", ".join(f"{k} {n}" for k, n in sent.items()))
+    print("\n".join(plangraph.counts(driver)))
+    return 0
+
+
+def _cmd_plan_check(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Print the four gap checks of the plan graph (read only)."""
+    print("\n".join(plangraph.check(plangraph.connect(os.environ, cfg.inventory.stores))))
+    return 0
+
+
+def _cmd_plan_export(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Write the skeleton's function table from the plan graph and compare it with the file."""
+    src = cfg.skeleton.dir / cfg.skeleton.documents["skeleton"].format(scope="baseline")
+    print(
+        "\n".join(
+            plangraph.export(plangraph.connect(os.environ, cfg.inventory.stores), args.out, src)
+        )
+    )
     return 0
 
 
@@ -1543,6 +1570,10 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     pl.add_argument("--prefix", help="with --version: the name of the kept brief file")
     pl.add_argument("--out", default="", help="card lines out of scope, as a brief's out:")
     pl.add_argument("--doc", type=Path, help="the skeleton document (default: next to VERSIONS.md)")
+    add("plan-import", "the plan graph (proof): import the baseline into the plan database")
+    add("plan-check", "the plan graph: four gap checks (read only)")
+    pe = add("plan-export", "the plan graph: write the skeleton's function table from the graph")
+    pe.add_argument("--out", type=Path, required=True)
     spl = add("split", "the Planner: cut the approved skeleton into flows, squads and tickets")
     spl.add_argument("--version", required=True, help="a version section of the Version file")
     spa = add("split-approve", "record the owner's approval of a version's split")
@@ -1684,6 +1715,9 @@ _COMMANDS = {
     "enqueue": _cmd_enqueue,
     "metrics": _cmd_metrics,
     "plan": _cmd_plan,
+    "plan-import": _cmd_plan_import,
+    "plan-check": _cmd_plan_check,
+    "plan-export": _cmd_plan_export,
     "split": _cmd_split,
     "split-approve": _cmd_split_approve,
     "ready": _cmd_ready,

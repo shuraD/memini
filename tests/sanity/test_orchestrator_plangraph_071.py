@@ -1,0 +1,81 @@
+"""The plan graph (a proof): its parsing and its guard. No database: the driver is faked."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from tools.orchestrator import config, plangraph
+
+ROOT = Path(__file__).resolve().parents[2]
+HEAD = "| Id | File | Function | Signature | Cards | Top caller | Used by | Reads | Writes | Note |"
+SPLIT_HEAD = (
+    "| Order | Flow (top caller) | Squad | Ticket | Functions | Cards | Shared parts added"
+    " | DB functions | Depends on | Wave |"
+)
+
+
+def test_parse_builds_the_nodes_and_relationships(tmp_path: Path) -> None:
+    caps = tmp_path / "caps"
+    caps.mkdir()
+    (caps / "VERSIONS.md").write_text(
+        "## baseline\n\n| A1 | Embed. | dev1 | not done | - | - |\n"
+        "| A2 | Two. | dev2 | done | G | m |\n"
+    )
+    (caps / "SKELETON-baseline.md").write_text(
+        f"## Function rows\n\n{HEAD}\n|---|---|---|---|---|---|---|---|---|---|\n"
+        "| X1 | src/a/m.py | run | def run(a: int \\| None) -> int | A1 | a.m:run | - | - | - |"
+        " PORT old/x.py:run; library neo4j/neo4j:Session.run, stdlib/ast:parse. |\n"
+        "| X2 | src/a/n.py | leaf | def leaf() -> None | A1, A2 | a.m:run | X1 | - | - |"
+        " REUSE src/a/n.py:leaf (on main). |\n"
+    )
+    (caps / "SPLIT-baseline.md").write_text(
+        "Skeleton: SKELETON-baseline.md sha256 " + "a" * 64 + "\n\n## Order\n\n"
+        "| Order | Flow (top caller) | Wave | New functions | New lines | Needs data of | Green at"
+        " | Reason |\n|---|---|---|---|---|---|---|---|\n"
+        "| 1 | a.m:run | 1 | 2 | 9 | - | 1 | r |\n\n## Tickets\n\n"
+        f"{SPLIT_HEAD}\n|---|---|---|---|---|---|---|---|---|---|\n"
+        "| 1.001 | a.m:run | dev1 | t-01: Run it | X1 | A1 | X2 | - | - | 1 |\n"
+    )
+    hold = tmp_path / "hold"
+    (hold / "t-01").mkdir(parents=True)
+    (hold / "t-01" / "test_x.py").write_text('"""Run works.\n\nMore."""\n')
+    (hold / "t-01.old-1").mkdir()
+    (hold / "t-01.old-1" / "test_y.py").write_text("")
+    base = config.load_config(ROOT, env={})
+    cfg = replace(
+        base,
+        version_file=caps / "VERSIONS.md",
+        holdout_dir=hold,
+        skeleton=replace(base.skeleton, dir=caps),
+    )
+    d = plangraph.parse(cfg)
+    assert [v["id"] for v in d["VersionLine"]] == ["A1", "A2"]
+    run, leaf = d["Function"]
+    assert run["signature"] == "def run(a: int | None) -> int"
+    assert (run["type"], leaf["type"]) == ("top_caller", "function")
+    assert (run["origin"], run["origin_path"]) == ("PORT", "old/x.py:run")
+    assert run["libraries"] == ["neo4j/neo4j:Session.run", "stdlib/ast:parse"]
+    assert (leaf["origin"], leaf["origin_path"]) == ("REUSE", "src/a/n.py:leaf")
+    assert d["CALLS"] == [("X1", "X2")]  # X2 is used by X1, so X1 calls X2
+    assert d["SERVES"] == [("X1", "A1"), ("X2", "A1"), ("X2", "A2")]
+    assert d["IMPLEMENTED_BY"] == [("X1", "t-01"), ("X2", "t-01")]
+    assert [t["id"] for t in d["Test"]] == ["t-01/test_x.py"]
+    assert d["Test"][0]["title"] == "Run works."
+    assert d["TESTS"] == [("t-01/test_x.py", "X1"), ("t-01/test_x.py", "X2")]
+    assert "MERGE (a)-[:CALLS]->(b)" in plangraph.cypher("CALLS")
+
+
+def test_the_guard_refuses_an_unset_uri_and_the_dev_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stores = config.load_config(ROOT, env={}).inventory.stores
+    made: list[str] = []
+    monkeypatch.setattr(plangraph.GraphDatabase, "driver", lambda uri, auth: made.append(uri))
+    with pytest.raises(SystemExit, match="not set"):
+        plangraph.connect({}, stores)
+    with pytest.raises(SystemExit, match="equals the dev database URI"):
+        plangraph.connect({"PLAN_NEO4J_URI": "x://h", "NEO4J_URI": "x://h"}, stores)
+    plangraph.connect({"PLAN_NEO4J_URI": "x://p", "NEO4J_URI": "x://h"}, stores)
+    assert made == ["x://p"]
