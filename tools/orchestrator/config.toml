@@ -857,6 +857,9 @@ max_ticket_usd_total = 10.0
 # owner 2026-11-28: "i want ot ru only first wave and the rest will wait till we will fix the
 # pipelines bugs": tickets of later waves (and tickets with no wave label) do not start
 max_wave = 1
+# owner 2026-11-29: "only vawe oe will work , and one squade", "we are in debug mode": the spec
+# stage starts only this squad's tickets; the other squads' coding queues are paused by name
+only_squad = "dev1"
 
 [pause.step_day_usd]
 # dollars a day per move step (planner._ask); over it the step stops until the next day and its

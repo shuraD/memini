@@ -96,6 +96,8 @@ def cfg(tmp_path: Path) -> config.Config:
         version_file=tmp_path / "docs" / "VERSIONS.md",
         skeleton=dataclasses.replace(base.skeleton, dir=tmp_path / "docs"),
         stages=(stage0, *base.stages[1:]),
+        # the owner's debug limits (one wave, one squad) are not what these tests test
+        pause=dataclasses.replace(base.pause, max_wave=0, only_squad=""),
         split=dataclasses.replace(
             base.split,
             shared_layers=(LLM,),

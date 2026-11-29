@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import shlex
 import time
 from collections.abc import Callable, Iterator, Sequence
@@ -29,6 +30,15 @@ from tools.orchestrator import schedule, state
 from tools.orchestrator.config import CODE_STAGE, Config, StageSpec, code_queue_for
 
 ACTIVE, DONE, RELEASED = "active", "done", "released"
+_SQUAD = re.compile(r"(?<![\w-])Squad:\s*([\w-]+)")  # enqueue.SQUAD (enqueue imports stages)
+
+
+def _squad(title: str) -> str:
+    """Return the role a stage item's ``Squad:`` part names, or ``""``."""
+    found = _SQUAD.search(title)
+    return found[1] if found else ""
+
+
 WITHDRAWN = state.WITHDRAWN  # closed for good: skipped, never a blocker
 _FIELDS = 5  # id, module, depends_on, sources, task text (at least one word)
 
@@ -243,6 +253,9 @@ def run_stage(
                 )
                 for i in items
                 if i.task_id not in done | blocked | failed | skipped | set(running)
+                and (
+                    not cfg.pause.only_squad or _squad(i.title) == cfg.pause.only_squad
+                )  # owner 2026-11-29 debug mode: one squad only
             ]
             by_id = {i.task_id: i for i in items}
             for task_id in schedule.pick(
