@@ -848,12 +848,11 @@ timed = ["engine:down"]
 until_pattern = 'resets (?P<time>\d{1,2}(?::\d{2})?\s*[ap]m) \((?P<tz>[^)]+)\)'
 margin_minutes = 2
 wait_minutes = 30
-max_ticket_usd = 5.0
-max_agent_runs = 10
-# owner 2026-11-28: "agent reru non stop and fail again and agai ... add the protection": a release
-# restarts the caps above, so a ticket that keeps failing could be rerun for ever; this one counts
-# every run of the ticket and is never restarted (over it: needs_review, the owner decides)
-max_ticket_usd_total = 10.0
+# owner 2026-11-29: "remove the cap limit or on hold these tickets wa not blocked or on hold":
+# no per-ticket cap stops a ticket (0 = no limit; B-orchestrator-063). Move-step day caps stay.
+max_ticket_usd = 0.0
+max_agent_runs = 0
+max_ticket_usd_total = 0.0
 # owner 2026-11-28: "i want ot ru only first wave and the rest will wait till we will fix the
 # pipelines bugs": tickets of later waves (and tickets with no wave label) do not start
 max_wave = 1

@@ -109,3 +109,13 @@ def test_a_spec_that_needs_a_module_the_coder_may_not_import_is_refused(
     job.cfg = cfg
     found = job._import_problems("p = xml.parsers.expat.ParserCreate(); from json import loads")
     assert len(found) == 1 and "xml.parsers.expat" in found[0]
+
+
+def test_no_ticket_cap_stops_a_ticket(tmp_path: Path) -> None:
+    """B-orchestrator-063, owner 2026-11-29: "remove the cap limit"."""
+    cfg = config.load_config(ROOT, overrides={"state_dir": str(tmp_path / "state")}, env={})
+    run_dir = cfg.state_dir / "runs" / "T-1"
+    run_dir.mkdir(parents=True)
+    rows = "".join(f"{i:02d}\tcoder\tclaude\t3.0\n" for i in range(20))  # $60 over 20 runs
+    (run_dir / "costs.tsv").write_text(rows)
+    assert pause.over_cap(cfg, run_dir) is None
