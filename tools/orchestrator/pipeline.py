@@ -42,6 +42,7 @@ from tools.orchestrator import (
     gitops,
     moves,
     pause,
+    plangraph,
     skeletonstage,
     spec,
     split,
@@ -864,6 +865,7 @@ class _Run:
                 test_rule=_test_rule(edits, files),
                 dispute_rule=_dispute_rule(edits),
                 reference=reference,
+                graph_functions=plangraph.prompt_section(self.task_id),
                 failures="\n".join(f"- {f}" for f in failures) or "none (first attempt)",
                 rules=engine.rules_text(cfg, self.sp.top_caller),
                 forbidden_paths=self._forbidden(
@@ -1300,6 +1302,7 @@ class _Run:
             diff=diff,
             tests=tests,
             scope=scope,
+            graph_functions=plangraph.prompt_section(self.task_id),
             reachability=(
                 f"reachable from {top}: checked by the machine gate"
                 if top

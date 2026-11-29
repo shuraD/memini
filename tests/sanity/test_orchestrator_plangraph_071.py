@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from tools.orchestrator import config, plangraph
+from tools.orchestrator import config, engine, plangraph
 
 ROOT = Path(__file__).resolve().parents[2]
 HEAD = "| Id | File | Function | Signature | Cards | Top caller | Used by | Reads | Writes | Note |"
@@ -129,3 +129,29 @@ def test_ticket_cells_rebuild_the_cards_from_the_functions_and_keep_a_closing_ti
         "1.001 *", "a:run", "dev1", "t-01: N", "X1 a", "A1, A2, A3", "X2 b", "-", "-", "1",
     ]  # fmt: skip
     assert cells["t-E2E"][2:] == ["-", "t-E2E: N", "-", "Z9", "-", "-", "-", "1"]
+
+
+def test_ticket_functions_text_renders_the_fields_and_the_coder_prompt_uses_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fn = {
+        "id": "X1", "file": "src/a/m.py", "name": "run", "signature": "def run() -> int",
+        "description": "Runs it.", "type": "top_caller", "libraries": ["neo4j/neo4j:Session.run"],
+        "reads": ["N.a"], "writes": [], "top_callers": ["a.m:run"], "cards": ["A1"],
+        "calls": [{"id": "X2", "signature": "def leaf() -> None"}],
+    }  # fmt: skip
+    monkeypatch.setattr(plangraph, "_fetch", lambda ticket_id: [fn])
+    text = plangraph.ticket_functions_text("t-01")
+    for want in (
+        "Function X1", "file: src/a/m.py", "name: run", "signature: def run() -> int",
+        "description: Runs it.", "type: top_caller", "libraries: neo4j/neo4j:Session.run",
+        "reads: N.a", "writes: -", "serves: A1", "calls: X2 def leaf() -> None",
+        "top callers: a.m:run",
+    ):  # fmt: skip
+        assert want in text
+    monkeypatch.delenv("PLAN_NEO4J_URI", raising=False)
+    assert plangraph.prompt_section("t-01") == ""
+    monkeypatch.setenv("PLAN_NEO4J_URI", "bolt://plan")
+    cfg = config.load_config(ROOT, env={})
+    prompt = engine.render(cfg, "coder", graph_functions=plangraph.prompt_section("t-01"))
+    assert "Function X1" in prompt

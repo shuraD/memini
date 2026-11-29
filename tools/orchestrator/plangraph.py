@@ -9,6 +9,7 @@ loads it (MERGE on ids, so a re-import changes nothing), ``plan-check`` prints f
 from __future__ import annotations
 
 import ast
+import os
 import re
 import shlex
 import tempfile
@@ -19,7 +20,7 @@ from typing import Any
 from neo4j import GraphDatabase
 
 from tools.orchestrator import schedule, skeleton, split
-from tools.orchestrator.config import Config, Store
+from tools.orchestrator.config import Config, Store, load_config
 from tools.orchestrator.enqueue import table_cells
 
 # Every label, key and relationship name of the model lives here.
@@ -504,3 +505,72 @@ def set_property(driver: Any, fid: str, prop: str, value: str, words: str) -> tu
             raise SystemExit(f"plan-set: no function {fid!r}")
         s.run(f"MATCH (f:{FUNCTION} {{id: $id}}) SET f[$p] = $v", id=fid, p=prop, v=new)
     return rows[0]["old"], new
+
+
+def _fetch(ticket_id: str) -> list[dict[str, Any]]:
+    """Return the Functions a Ticket is implemented by, each with its cards and called Functions."""
+    cfg = load_config(Path(__file__).resolve().parents[2], env=os.environ)
+    driver = connect(os.environ, cfg.inventory.stores)
+    out = []
+    with driver.session() as s:
+        found = s.run(
+            f"MATCH (f:{FUNCTION})-[i:{IMPLEMENTED_BY}]->(:{TICKET} {{id: $t}}) "
+            "RETURN f, coalesce(i.pos, 0) AS p ORDER BY p, f.id",
+            t=ticket_id,
+        )
+        for r in list(found):
+            f = dict(r["f"])
+            f["cards"] = [
+                x["v"]
+                for x in s.run(
+                    f"MATCH (:{FUNCTION} {{id: $f}})-[r:{SERVES}]->(v) RETURN v.id AS v "
+                    "ORDER BY coalesce(r.pos, 0)",
+                    f=f["id"],
+                )
+            ]
+            f["calls"] = [
+                dict(x)
+                for x in s.run(
+                    f"MATCH (:{FUNCTION} {{id: $f}})-[r:{CALLS}]->(g:{FUNCTION}) "
+                    "RETURN g.id AS id, g.signature AS signature ORDER BY coalesce(r.pos, 0)",
+                    f=f["id"],
+                )
+            ]
+            out.append(f)
+    driver.close()
+    return out
+
+
+def ticket_functions_text(ticket_id: str) -> str:
+    """Return the plan graph's data of every Function the Ticket implements, as plain text."""
+    blocks = []
+    for f in _fetch(ticket_id):
+        calls = "; ".join(f"{c['id']} {c['signature']}" for c in f["calls"])
+        blocks.append(
+            "\n".join(
+                (
+                    f"Function {f['id']}",
+                    f"  file: {f['file']}",
+                    f"  name: {f['name']}",
+                    f"  signature: {f['signature']}",
+                    f"  description: {f['description']}",
+                    f"  type: {f['type']}",
+                    f"  libraries: {_join(f['libraries'])}",
+                    f"  reads: {_join(f['reads'])}",
+                    f"  writes: {_join(f['writes'])}",
+                    f"  serves: {_join(f['cards'])}",
+                    f"  calls: {calls or '-'}",
+                    f"  top callers: {_join(f['top_callers'])}",
+                )
+            )
+        )
+    return "\n\n".join(blocks)
+
+
+def prompt_section(ticket_id: str) -> str:
+    """Return the prompt block of a ticket's Functions, or "" when the plan graph is not set."""
+    if not os.environ.get("PLAN_NEO4J_URI"):
+        return ""
+    text = ticket_functions_text(ticket_id) or "none"
+    head = "Functions of this ticket (from the plan graph; the requirement is the card lines):"
+    return f"\n{head}\n-----\n{text}\n-----\n"

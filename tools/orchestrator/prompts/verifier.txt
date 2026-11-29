@@ -33,6 +33,7 @@ from the requirement, the requirement wins.
 $cards
 -----
 
+$graph_functions
 Diff of the slice:
 -----
 $diff

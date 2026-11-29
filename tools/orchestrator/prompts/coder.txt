@@ -45,6 +45,7 @@ The old code, when a line has one, is reference only and may be broken: where it
 from the requirement, the requirement wins.
 $cards
 
+$graph_functions
 Specification:
 -----
 $spec

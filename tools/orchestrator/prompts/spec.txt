@@ -119,7 +119,7 @@ Follow AGENTS.md in the repository.
 
 Rules every agent and gate applies (one list):
 $rules
-
+$graph_functions
 Result of the previous attempt:
 $failures
 
