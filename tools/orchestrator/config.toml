@@ -859,6 +859,7 @@ idle_minutes = 30   # ready tickets and no claim or finish of their role for thi
 takes = "needs_tests"
 working = "testing"
 then = "needs_code"
+runner = "qa"
 
 [board.roles.coder]
 takes = "needs_code"
@@ -868,6 +869,7 @@ then = "needs_review"
 [board.roles.reviewer]
 takes = "needs_review"
 then = "done"
+runner = "devops"
 
 [pause.step_day_usd]
 # dollars a day per move step (planner._ask); over it the step stops until the next day and its

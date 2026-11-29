@@ -292,6 +292,7 @@ class BoardRole:
     takes: str
     working: str
     then: str
+    runner: str = ""  # the role session that runs it ("": every squad role runs it for its squad)
 
 
 @dataclass(frozen=True)
@@ -971,7 +972,13 @@ def _board(raw: Mapping[str, Any]) -> Board:
     """Return the ``[board]`` settings; every role status must be a listed status."""
     statuses = _strs(raw, "statuses")
     roles = tuple(
-        BoardRole(str(n), str(r["takes"]), str(r.get("working", "")), str(r["then"]))
+        BoardRole(
+            str(n),
+            str(r["takes"]),
+            str(r.get("working", "")),
+            str(r["then"]),
+            str(r.get("runner", "")),
+        )
         for n, r in dict(raw.get("roles", {})).items()
     )
     done, owner = str(raw.get("done", "done")), str(raw.get("owner", "needs_owner"))

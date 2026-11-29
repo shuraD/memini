@@ -395,7 +395,8 @@ class _Run:
         )
         self.created.add(self.wt)
         self._setup(self.wt)
-        qa_sha, files = self._qa(base)
+        # a board ticket's hidden tests are sealed by the test writer: no QA agent in this run
+        qa_sha, files = (base, []) if self.stage else self._qa(base)
         if cfg.test_review:
             qa_sha, files = self._reveal_holdout(qa_sha, files)
         files = [*files, *self._pinned(qa_sha)]

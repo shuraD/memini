@@ -128,12 +128,26 @@ def supervise(cfg: Config, role: str, poll_s: float = _POLL_S) -> None:
             subprocess.run([*base, "ci-check"], cwd=cfg.repo, check=False)  # noqa: S603
         if cfg.roles[role].queue:
             subprocess.run([*base, "run-queue", "--role", role], cwd=cfg.repo, check=False)  # noqa: S603
-        if role in cfg.split.squads and cfg.board.statuses and os.environ.get("PLAN_NEO4J_URI"):
-            # the squad's tickets that are on the board (the old queue above keeps the others)
-            wave = str(cfg.pause.max_wave)
-            argv = [*base, "board-run", "--role", "coder", "--squad", role, "--max-wave", wave]
+        for argv in board_runs(cfg, role, base):  # the tickets on the board; the old queue stays
             subprocess.run(argv, cwd=cfg.repo, check=False)  # noqa: S603
         time.sleep(poll_s)
+
+
+def board_runs(cfg: Config, role: str, base: Sequence[str]) -> list[list[str]]:
+    """Return the ``board-run`` commands a role session runs for the tickets on the board.
+
+    A board role runs in its configured ``runner`` session; one with none runs in every squad
+    session, for that squad's tickets.
+    """
+    if not (cfg.board.statuses and os.environ.get("PLAN_NEO4J_URI")):
+        return []
+    squad = role in cfg.split.squads
+    wave = ["--max-wave", str(cfg.pause.max_wave)]
+    return [
+        [*base, "board-run", "--role", r.name, *(["--squad", role] if squad else []), *wave]
+        for r in cfg.board.roles
+        if r.runner == role or (not r.runner and squad)
+    ]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
