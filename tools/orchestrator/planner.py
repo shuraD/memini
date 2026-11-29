@@ -449,7 +449,9 @@ def reissue(  # noqa: PLR0911
         return "no owner words: asked vp-rnd"
     if stages.is_withdrawn(cfg, task):
         return f"{task} is withdrawn: nothing is reissued"
-    done = state.ops_count(cfg, task, "reissued")
+    # rounds burned by pipeline bugs do not count after an owner-approved re-send (B-060)
+    since = str(p.get("rounds_since", ""))
+    done = sum(1 for r in state.ops_rows(cfg, task, "reissued") if str(r.get("at", "")) >= since)
     machine = words == cfg.standing_reissue_words or words.startswith(
         ("vp-rnd decision", "architect decision")
     )
