@@ -310,20 +310,6 @@ class Pause:
 
 
 @dataclass(frozen=True)
-class Drift:
-    """The drift gate (``[drift]``): a spec asks for its whole Version lines (owner 2026-11-27)."""
-
-    in_spec: bool = False  # the spec stage checks every new spec before it is sealed
-    before_code: bool = False  # the code stage checks a ticket's spec before any coder runs
-    repair: bool = False  # held tickets go to the repair job automatically (paid)
-    repair_attempts: int = 1  # agent attempts of one repair
-    rewrite_over: int = (
-        0  # a spec with this many drifting lines or more is written again; 0 = never
-    )
-    handoff_pattern: str = ""  # an out_of_scope item matching it hands work away: needs a ticket id
-
-
-@dataclass(frozen=True)
 class Config:
     """Every setting the orchestrator uses (see ``config.toml`` for their meaning)."""
 
@@ -434,7 +420,7 @@ class Config:
     census: Census = Census()
     layout: Layout = Layout()
     pause: Pause = Pause()
-    drift: Drift = Drift()
+    handoff_pattern: str = ""  # an out_of_scope item matching it hands work away: needs a ticket id
     split: Split = Split()
     # the plan stage refuses a module plan whose dependency chain needs more waves than this
     plan_max_waves: int = 4
@@ -939,22 +925,15 @@ def _layout(raw: Mapping[str, Any], defaults: Mapping[str, Any]) -> Layout:
     )
 
 
-def _drift(raw: Mapping[str, Any]) -> Drift:
-    """Return the ``[drift]`` settings; the hand-off regex must compile."""
+def _handoff_pattern(raw: Mapping[str, Any]) -> str:
+    """Return ``[spec_stage] handoff_pattern``; the regex must compile."""
     pattern = str(raw.get("handoff_pattern", ""))
     try:
         re.compile(pattern)
     except re.error as exc:
-        msg = f"[drift] handoff_pattern: {exc}"
+        msg = f"[spec_stage] handoff_pattern: {exc}"
         raise ConfigError(msg) from exc
-    return Drift(
-        in_spec=bool(raw.get("in_spec", False)),
-        before_code=bool(raw.get("before_code", False)),
-        repair=bool(raw.get("repair", False)),
-        repair_attempts=int(raw.get("repair_attempts", 1)),
-        rewrite_over=int(raw.get("rewrite_over", 0)),
-        handoff_pattern=pattern,
-    )
+    return pattern
 
 
 def _pause(raw: Mapping[str, Any]) -> Pause:
@@ -1141,7 +1120,7 @@ def load_config(
         inventory=_inventory(repo, raw.get("inventory", {})),
         layout=_layout(raw.get("layout", {}), layout_defaults),
         pause=_pause(raw.get("pause", {})),
-        drift=_drift(raw.get("drift", {})),
+        handoff_pattern=_handoff_pattern(raw.get("spec_stage", {})),
         split=_split(
             raw.get("split", {}),
             {n: r for n, r in roles.items() if r.queue in code_queues},

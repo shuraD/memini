@@ -679,8 +679,6 @@ coder = "claude-opus-5-5"      # implements the slice
 verify = "claude-opus-5-5"     # judges every card requirement against the code (not short)
 audit = "claude-opus-5-5"      # finds cheating in the whole diff (unsure: strong model)
 review = "claude-sonnet-5-5"   # approves or rejects one test diff with a short reason
-drift = "claude-opus-5-5"      # compares each unbuilt ticket and spec with its capability lines
-drift_repair = "claude-sonnet-5-5"  # edits only the drifting lines; the drift gate (opus) and every spec check judge it
 
 [engines.gemini]
 author = "Gemini"
@@ -808,6 +806,10 @@ workers = 1
 [roles.devops]
 workers = 1
 
+[spec_stage]
+# an out_of_scope item that hands work away must name the ticket id that builds it
+handoff_pattern = '(?i)\b(later|separate|another|follow-?up|future|next|new) (slice|unit|ticket|task|step|pass|work)|\b(left|deferred|postponed)\b'
+
 # Pause, resume and caps (owner 2026-11-27: "we have a problem so we should beable to stop all
 # of them and wait till the fix"; "approve: automatic restart of tickets whose rejection cause is
 # fixed"; "we need to protect from spenting the money"; "code shoudl run in optimal way").
@@ -819,27 +821,6 @@ workers = 1
 # on main with "<fix_trailer>: <id>" (or `resume`) lifts a pause and releases the waiting tickets
 # it frees, at most max_restarts times each. A ticket stops (needs_review) once its agent runs
 # since its last release cost max_ticket_usd or number max_agent_runs.
-[drift]
-# owner 2026-11-27: "we should have capabilities that u should vladiate agaist it". A spec that
-# weakens, changes or drops a Version line goes back to the spec writer (in_spec) or to the repair
-# step (before_code) before any coder runs (B-orchestrator-051).
-in_spec = true
-before_code = true
-# owner 2026-11-28: the automatic repair burned $36.80 in 62 calls (50 on opus) and used up the
-# plan's tokens; off until it is cheap and bounded: a held ticket waits, nothing is paid
-# owner 2026-11-28: "why you and not pipeline ?": the pipeline repairs a drifting sealed spec by
-# itself (sonnet, every known problem at once, the lint rules, once per spec, under the $5 day
-# cap of [pause.step_day_usd]); a spec with rewrite_over drifting lines or more is set aside and
-# the spec stage writes it again; a failure stops for review, never a second paid try
-# owner 2026-11-29: "Drift repair / spec rewrite ... runs only by command ... wihtout automatic
-# repaire": no automatic repair and no automatic rewrite (B-orchestrator-068); drift-repair runs
-# only when the owner's command names the tickets
-repair = false
-repair_attempts = 2
-rewrite_over = 0
-# an out_of_scope item that hands work away must name the ticket id that builds it
-handoff_pattern = '(?i)\b(later|separate|another|follow-?up|future|next|new) (slice|unit|ticket|task|step|pass|work)|\b(left|deferred|postponed)\b'
-
 [pause]
 repeat = 3
 scope = "all"
@@ -867,8 +848,6 @@ only_squad = "dev1"
 # dollars a day per move step (planner._ask); over it the step stops until the next day and its
 # item stays open. "default" covers every step not listed (B-orchestrator-055)
 default = 10.0
-drift = 10.0
-drift_repair = 5.0
 
 [pause.causes]
 "gate:{1}" = 'gate ([\w-]+) failed'
@@ -884,4 +863,3 @@ drift_repair = 5.0
 "ready:squad" = 'is not a role with a coding queue'
 "ready:top-caller" = 'is not <dotted.module>:<function>'
 "ready:deny" = 'deny word'
-"drift:spec" = 'spec drifts from its Version lines'

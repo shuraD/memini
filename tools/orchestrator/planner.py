@@ -430,37 +430,6 @@ def batch_fix(cfg: Config, move: moves.Move, ask: Callable[[str], str] | None = 
     )
 
 
-def drift_fix(cfg: Config, move: moves.Move, ask: Callable[[str], str] | None = None) -> str:
-    """Serve a ``drift_fix`` move: a merged ticket drifts from its Version lines (B-orch-051).
-
-    A new fix ticket ``<task>x<n>`` on the merged ticket's module names the drifting lines, so
-    the spec stage's drift gate, the coder and the Verifier hold it to their whole Version rows.
-    The authority is the owner's words in the move; without them vp-rnd is asked.
-    """
-    task, p = move["task"], move["payload"]
-    queue = cfg.stages[0].queue
-    slice_ticket = next((t for t in enqueue.read_tickets(queue) if t.id == task), None)
-    words = str(p.get("owner_words", "")).strip()
-    module = str(p.get("module", "")) or (slice_ticket.module if slice_ticket else "")
-    cards = [str(c) for c in p.get("cards", []) if str(c)]
-    if not words or not module or not cards:
-        why = f"{task}: a drift fix needs the owner's words, a module and the drifting lines"
-        agent_inbox.notify(cfg, "vp-rnd", why, "planner")
-        moves.post(cfg, task, sender="planner", to="vp-rnd", kind="ask", text=why)
-        return "no owner words, module or lines: asked vp-rnd"
-    lines = " ".join(cards)
-    return _queue_fix(
-        cfg,
-        move,
-        module,
-        words,
-        ticket=f"(a new fix ticket: the merged {task} drifts from its Version lines {lines})",
-        first=f"{lines}: the code does every detail of each Version line",
-        context_head=f"Version lines {lines} (the requirement): ",
-        ask=ask,
-    )
-
-
 def _queue_fix(
     cfg: Config,
     move: moves.Move,
@@ -475,8 +444,7 @@ def _queue_fix(
 ) -> str:
     """Ask for a fix of a merged ticket and queue it as ``<task>x<n>`` for the ready review.
 
-    A fix the ready gate refuses is asked once more with the refusal (B-orchestrator-046, now
-    for fix tickets too: five drift fixes were dead ends on their first refusal).
+    A fix the ready gate refuses is asked once more with the refusal (B-orchestrator-046).
     """
     task = move["task"]
     queue = cfg.stages[0].queue

@@ -23,7 +23,6 @@ from tools.orchestrator import (
     config,
     docfix,
     dockerexec,
-    drift,
     enqueue,
     gates,
     gitops,
@@ -139,7 +138,6 @@ HANDLERS: dict[str, dict[str, moves.Handler]] = {
     "planner": {
         "dispute": planner.dispute,
         "batch_failure": planner.batch_fix,
-        "drift_fix": planner.drift_fix,
         "doc_review": docfix.review,
     },
     "architect": {"ask": architect.answer, skeletonstage.KIND: skeletonstage.draft},
@@ -1334,53 +1332,6 @@ def _cmd_restore(cfg: config.Config, args: argparse.Namespace) -> int:
     return 1 if bad else 0
 
 
-def _cmd_drift_repair(cfg: config.Config, args: argparse.Namespace) -> int:
-    """Repair the drifting specs of ``args.tickets`` once each (one step, run by hand)."""
-    if not cfg.stages:
-        print("no spec stage")
-        return 2
-    if args.owner_words:  # the owner approved this run past today's step caps (logged)
-        cfg = dataclasses.replace(cfg, pause=dataclasses.replace(cfg.pause, step_day_usd={}))
-        state.ops_log(cfg, "drift", "step_cap_waived", args.owner_words, tickets=args.tickets)
-    if args.dry_run:  # what each repair would be asked to fix: free checks only, no model
-        for tid in args.tickets:
-            found = specstage.repair_dry_run(cfg, cfg.stages[0], tid)
-            print(f"== {tid}: {len(found)} problem(s)")
-            for f in found:
-                print(f"   - {' '.join(f.split())[:300]}")
-        return 0
-    fixed = []
-    for tid in args.tickets:
-        down = pause.paused(cfg, pause.ALL)
-        if down is not None and "engine:down" in down.get("causes", []):
-            print("the engine is down: stopped")
-            break
-        ok = specstage.repair(cfg, cfg.stages[0], tid)
-        if ok:
-            pause.clear(cfg, f"{drift.CAUSE}:{tid}")
-            fixed.append(tid)
-        print(f"{tid}: {'repaired' if ok else 'not repaired'}")
-    print(f"repaired {len(fixed)} of {len(args.tickets)}")
-    return 0
-
-
-def _cmd_drift_check(cfg: config.Config, args: argparse.Namespace) -> int:
-    if args.owner_words_cap:  # the owner approved this check past today's step caps (logged)
-        cfg = dataclasses.replace(cfg, pause=dataclasses.replace(cfg.pause, step_day_usd={}))
-        state.ops_log(cfg, "drift", "step_cap_waived", args.owner_words_cap, tickets=args.tickets)
-    if args.send:  # the reports already exist: no new check is paid
-        if not args.owner_words:
-            print("drift-check --send needs --owner-words")
-            return 2
-        sent = drift.send_merged(cfg, args.owner_words, args.tickets)
-        print(f"sent to the planner: {', '.join(sent) or 'none'}")
-        return 0
-    summary = drift.run(cfg, args.tickets, workers=args.workers, merged=args.merged)
-    print(summary.read_text(encoding="utf-8").splitlines()[2])
-    print(f"report: {summary}")
-    return 0
-
-
 def _cmd_wait(cfg: config.Config, args: argparse.Namespace) -> int:
     if state.State(cfg).task(args.task_id) is None:
         print(f"{args.task_id}: unknown task")
@@ -1391,14 +1342,7 @@ def _cmd_wait(cfg: config.Config, args: argparse.Namespace) -> int:
 
 
 def _lift(cfg: config.Config) -> list[str]:
-    """Repair drifting specs, lift the pauses a fix or the reset clears; release what it frees."""
-    spec_queue = cfg.stages[0].queue.name if cfg.stages else ""
-    if cfg.drift.repair and spec_queue and pause.paused(cfg, spec_queue) is None:
-        drift.repair_waiting(
-            cfg,
-            lambda t: specstage.repair(cfg, cfg.stages[0], t),
-            lambda t: specstage.rewrite(cfg, cfg.stages[0], t, "drift: too many lines to repair"),
-        )
+    """Lift the pauses a fix or the reset clears; release what it frees."""
     return pause.lift(cfg, lambda t, r, stage: _release_any(cfg, t, r, stage) == "released")
 
 
@@ -1435,9 +1379,9 @@ def _release_any(cfg: config.Config, task_id: str, reason: str, stage: str) -> s
             )
             if item is not None and specstage.spec_path(cfg, item).is_file():
                 # B-055: a sealed spec is never written again: the spec writer would refuse it,
-                # so the ticket waits for the drift repair instead of a run that cannot work
-                rec.set(task_id, pause.WAITING, "the spec is sealed: waits for drift-repair")
-                return "waits for drift-repair (its spec is sealed)"
+                # so the ticket waits instead of a run that cannot work
+                rec.set(task_id, pause.WAITING, "the spec is sealed: not written again")
+                return "waits (its spec is sealed)"
             rec.set(task_id, stages.RELEASED, reason)
             _set_aside(cfg, task_id)
             pause.reset_cap(cfg, cfg.state_dir / "runs" / f"{task_id}.{stage}")
@@ -1526,28 +1470,12 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     pz_where.add_argument("--queue", help="a code queue name or a stage name")
     pz.add_argument("--cause", required=True, help="the cause id a fix commit will declare")
     pz.add_argument("--by", default="devops")
-    dc = add(
-        "drift-check", "compare unbuilt tickets and specs with their capability lines (read only)"
-    )
-    dc.add_argument("tickets", nargs="*", help="only these tickets (default: every unbuilt one)")
-    dc.add_argument("--workers", type=int, default=4)
-    dc.add_argument("--merged", action="store_true", help="check the merged tickets instead")
-    dc.add_argument("--cap-owner-words", dest="owner_words_cap", default="",
-                    help="the owner's approval to pass today's step caps")  # fmt: skip
     rl = add("relabel", "write back lost Squad/Order parts; move misrouted code-queue lines")
     rl.add_argument("--dry-run", action="store_true", help="list the changes only")
     rs = add("restore", "put back the set-aside spec and hidden tests of these tickets")
     rs.add_argument("tickets", nargs="+")
     rs.add_argument("--owner-words", default="", help="the owner's words that approve it")
     rs.add_argument("--dry-run", action="store_true", help="list what would come back only")
-    dr = add("drift-repair", "repair the drifting specs of these tickets once (one step)")
-    dr.add_argument("tickets", nargs="+")
-    dr.add_argument("--owner-words", default="", help="the owner's approval to pass today's caps")
-    dr.add_argument("--dry-run", action="store_true", help="list the problems only, no model call")
-    dc.add_argument(
-        "--send", action="store_true", help="send the drifting merged tickets to the planner"
-    )
-    dc.add_argument("--owner-words", default="", help="the owner's words that authorise the fixes")
     wt = add("wait", "a ticket waits for a cause (ticket:<id> = until it merges), then restarts")
     wt.add_argument("task_id")
     wt.add_argument("--cause", required=True)
@@ -1741,8 +1669,6 @@ _COMMANDS = {
     "pause": _cmd_pause,
     "resume": _cmd_resume,
     "wait": _cmd_wait,
-    "drift-check": _cmd_drift_check,
-    "drift-repair": _cmd_drift_repair,
     "relabel": _cmd_relabel,
     "restore": _cmd_restore,
     "stage-run": _cmd_stage_run,

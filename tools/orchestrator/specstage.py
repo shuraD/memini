@@ -19,17 +19,16 @@ never overwritten: an existing hold-out or spec stops the task for the owner.
 from __future__ import annotations
 
 import dataclasses
-import json
 import re
 import shlex
 import shutil
 import sys
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
 from tools.orchestrator import (
     dockerexec,
-    drift,
     engine,
     enqueue,
     gates,
@@ -37,7 +36,6 @@ from tools.orchestrator import (
     moves,
     pause,
     plangraph,
-    reconcile,
     spec,
     split,
     stages,
@@ -158,7 +156,6 @@ class _Job:
             dockerexec.build_executor(cfg, cfg.env_allow) if cfg.executor == "docker" else self.host
         )
         self.calls = 0
-        self.free_only = False  # a dry run: no model call at all (the drift findings on file)
 
     # ------------------------------------------------------------------ per stage kind
     def attempts(self) -> int:
@@ -288,7 +285,7 @@ class _Job:
             graph_functions=plangraph.prompt_section(item.task_id),
             rules=engine.rules_text(cfg, self._top_caller()),
             failures=failures,
-            others=drift.others_text(cfg, item.task_id, self._card_lines()),
+            others=others_text(cfg, item.task_id, self._card_lines()),
             **self.prompt_values(),
         )
         argv = engine.command(
@@ -355,10 +352,6 @@ class _Job:
         if cross := spec.cross_import_problems(sources):
             return cross, tests
         found = self._test_problems(tests)
-        # B-orchestrator-051: last, it is a paid call (never in a dry run)
-        if not found and self.cfg.drift.in_spec and not self.free_only:
-            text = (self.wt / SPEC_FILE).read_text(encoding="utf-8")
-            found = drift.gate(self.cfg, self.item.task_id, self.item.title, text)
         return found, tests
 
     def _file_problems(self) -> tuple[list[str], list[str]]:
@@ -459,14 +452,14 @@ class _Job:
         """Return a problem per out_of_scope item that hands work away to no named ticket.
 
         An item hands work away when it names a card line of this task or matches
-        ``[drift] handoff_pattern`` ("a later slice", "a new unit"); it must then name the id of
+        ``[spec_stage] handoff_pattern`` ("a later slice"); it must then name the id of
         the ticket that builds it (B-orchestrator-051: behaviour vanished into "a later unit").
         """
         raw = (
             out_of_scope if isinstance(out_of_scope, list) else str(out_of_scope or "").splitlines()
         )
         items = [str(i).strip().removeprefix("-").strip() for i in raw]
-        pattern, cards = self.cfg.drift.handoff_pattern, self._card_lines()
+        pattern, cards = self.cfg.handoff_pattern, self._card_lines()
         others = known_ids(self.cfg) - {self.item.task_id}
         out = []
         for text in filter(None, items):
@@ -573,6 +566,29 @@ class _Job:
         stages.handoff(cfg, self.stage, line, item.module, squad)
 
 
+def sharers(cfg: Config) -> dict[str, list[str]]:
+    """Return card id -> ``<ticket> (<name>; builds <functions>)`` of every live ticket."""
+    out: dict[str, list[str]] = {}
+    for _, lines in split._approved_splits(cfg):
+        for line in lines:
+            if line.ticket and not stages.is_withdrawn(cfg, line.ticket):
+                builds = f"; builds {', '.join(line.functions)}" if line.functions else ""
+                for c in line.cards:
+                    out.setdefault(c, []).append(f"{line.ticket} ({line.name}{builds})")
+    return out
+
+
+def others_text(cfg: Config, ticket_id: str, ids: Sequence[str]) -> str:
+    """Return, per card line, the other tickets that build part of it (the names to cite)."""
+    shared = sharers(cfg)
+    rows = [
+        f"- {c}: {'; '.join(o)}"
+        for c in ids
+        if (o := [s for s in shared.get(c, []) if not s.startswith(f"{ticket_id} ")])
+    ]
+    return "\n".join(rows) or "(no other ticket builds these lines)"
+
+
 def _cache(path: str, ignored_ok: tuple[str, ...]) -> bool:
     return any(
         path == d.rstrip("/") or path.startswith(d) or f"/{d}" in f"/{path}" for d in ignored_ok
@@ -582,185 +598,3 @@ def _cache(path: str, ignored_ok: tuple[str, ...]) -> bool:
 def _what(item_id: str) -> str:
     """Name an item in a message: a card line (``A14``) or a ticket acceptance item (``AC1``)."""
     return f"card line {item_id}" if re.fullmatch(r"[AIQT]\d+", item_id) else item_id
-
-
-class _RepairJob(_Job):
-    """Fix only the drifting lines of a sealed spec and its hidden tests: one call, no tools.
-
-    Every spec-stage check runs on the result (the drift gate included). Only an accepted result
-    sets the old spec and hold-out aside (renamed ``*.superseded-drift-<time>``, never deleted)
-    and hands the new ones on; a refused one leaves everything as it was.
-    """
-
-    def attempts(self) -> int:
-        """Return ``[drift] repair_attempts`` (owner 2026-11-28: one attempt, cheap model)."""
-        return max(1, self.cfg.drift.repair_attempts)
-
-    def preflight(self) -> None:
-        cfg, tid = self.cfg, self.item.task_id
-        target = spec_path(cfg, self.item)
-        if not target.is_file() or not gates.has_holdout(cfg, tid):
-            raise _Stop(FAILED, f"{target} or its hold-out is missing: nothing to repair")
-        self.old_spec = target.read_text(encoding="utf-8")
-        self.old_tests = {
-            p.name: p.read_text(encoding="utf-8")
-            for p in sorted(gates.holdout_dir(cfg, tid).glob("test_*.py"))
-        }
-        if self.free_only:  # the last drift report on file, whatever spec it judged
-            path = cfg.state_dir / "drift" / f"{tid}.json"
-            report = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-            self.findings = drift.problems(report) if report.get("lines") else []
-        else:
-            self.findings = drift.gate(cfg, tid, self.item.title, self.old_spec)
-
-    def _write(self, spec_text: str, tests: dict[str, object]) -> None:
-        """Write a spec and the hidden tests (the old ones, ``tests`` over them) into the wt."""
-        (self.wt / SPEC_FILE).write_text(spec_text, encoding="utf-8")
-        folder = self.wt / self.cfg.qa_allow[0]
-        folder.mkdir(parents=True, exist_ok=True)
-        for name, text in {**self.old_tests, **tests}.items():
-            if re.fullmatch(r"test_\w+\.py", str(name)) and isinstance(text, str):
-                (folder / str(name)).write_text(text, encoding="utf-8")
-
-    def known_problems(self) -> list[str]:
-        """Return every problem the free checks find in the OLD spec and tests (no model call).
-
-        B-orchestrator-056: the repair was told only the drift findings, so it fixed them and was
-        then refused for the old spec's other problems (an unnamed hand-off, off-skeleton names)
-        with no attempt left; 0 of 14 repairs passed. The model now gets them all at once.
-        """
-        self._write(self.old_spec, {})
-        problems, _ = self._check()
-        return list(dict.fromkeys([*self.findings, *problems]))
-
-    def _lint(self, files: list[str]) -> str:
-        """Lint only the test files this repair changed: the old ones passed when sealed."""
-        folder = self.cfg.qa_allow[0].rstrip("/")
-        changed = [
-            f for f in files
-            if (self.wt / f).read_text(encoding="utf-8")
-            != self.old_tests.get(f.removeprefix(f"{folder}/"), None)
-        ]  # fmt: skip
-        return super()._lint(changed) if changed else ""
-
-    def _agent(self, sources: list[str], failures: str) -> None:
-        from tools.orchestrator import planner  # noqa: PLC0415 — planner imports this module
-
-        cfg, item = self.cfg, self.item
-        if capped := pause.over_cap(cfg, self.run_dir):
-            raise _Stop(pause.NEEDS_REVIEW, capped)
-        if not self.calls:  # before the first paid call: every free check of the old spec
-            self.findings = self.known_problems()
-        self.calls += 1
-        prompt = engine.render(
-            cfg,
-            "drift_repair",
-            task_id=item.task_id,
-            findings="\n".join(f"- {f}" for f in self.findings),
-            cards=enqueue.card_text(cfg, item.title)[1] or "  none",
-            ticket=item.title,
-            spec=self.old_spec,
-            tests="\n".join(f"== {n}\n{t}" for n, t in self.old_tests.items()),
-            rules=engine.rules_text(cfg, self._top_caller()),
-            failures=failures,
-            others=drift.others_text(cfg, item.task_id, self._card_lines()),
-        )
-        answer = planner._ask(cfg, prompt, step="drift_repair")
-        found = re.findall(r"\{.*\}", answer, re.DOTALL)
-        try:
-            new = json.loads(found[0]) if found else {}
-        except json.JSONDecodeError:
-            new = {}
-        if not isinstance(new, dict) or not isinstance(new.get("spec"), str):
-            raise _Stop(REJECTED, "the drift repair gave no spec in its answer")
-        given = new.get("tests")
-        changed: dict[str, object] = given if isinstance(given, dict) else {}
-        self._write(new["spec"], changed)
-
-    def finish(self, result: list[str]) -> None:
-        cfg, tid = self.cfg, self.item.task_id
-        tag = f"superseded-drift-{datetime.now(UTC):%Y%m%dT%H%M%S}"
-        for old in (spec_path(cfg, self.item), gates.holdout_dir(cfg, tid)):
-            old.rename(old.with_name(f"{old.name}.{tag}"))
-        stage_queues = {s.queue for s in cfg.stages}
-        for path in reconcile.queue_files(cfg):  # the code queue gets the new spec's line
-            if path in stage_queues:
-                continue
-            lines = path.read_text(encoding="utf-8").splitlines()
-            if any(x.split(" ", 1)[0] == tid for x in lines):
-                marked = [
-                    f"# SUPERSEDED (drift repair) {x}" if x.split(" ", 1)[0] == tid else x
-                    for x in lines
-                ]
-                with state.locked(cfg.state_dir / "locks" / f"queue-{path.name}.lock"):
-                    path.write_text("\n".join(marked) + "\n", encoding="utf-8")
-        state.ops_log(cfg, tid, "drift_repaired", "; ".join(self.findings)[:1500], tag=tag)
-        super().finish(result)
-
-
-def repair(cfg: Config, stage_spec: StageSpec, task_id: str) -> bool:
-    """Repair a sealed spec that drifts (``_RepairJob``); True when it keeps its lines now."""
-    queued = {i.task_id: i for i in stages.read_stage_queue(stage_spec.queue)}
-    if task_id not in queued:
-        return False
-    if not drift.gate(
-        cfg,
-        task_id,
-        queued[task_id].title,
-        spec_path(cfg, queued[task_id]).read_text(encoding="utf-8")
-        if spec_path(cfg, queued[task_id]).is_file()
-        else "",
-    ):
-        return True  # nothing drifts (any more): the ticket may go on
-    rec = stages.StageState(cfg, stage_spec.name)
-    if rec.status(task_id) in (stages.DONE, REJECTED, FAILED):  # a refused repair, asked again
-        rec.set(task_id, stages.RELEASED, "drift repair")
-    return run(cfg, stage_spec, task_id, _RepairJob) == 0
-
-
-def repair_dry_run(cfg: Config, stage_spec: StageSpec, task_id: str) -> list[str]:
-    """Return what a repair of ``task_id`` would ask the model to fix, with no model call."""
-    queued = {i.task_id: i for i in stages.read_stage_queue(stage_spec.queue)}
-    if task_id not in queued:
-        return [f"{task_id} is not in {stage_spec.queue}"]
-    job = _RepairJob(cfg, stage_spec, queued[task_id])
-    job.free_only = True
-    try:
-        job.prepare()
-        return job.known_problems()
-    except _Stop as stop:
-        return [stop.reason]
-    finally:
-        if job.wt.exists():
-            gitops.git(cfg.repo, "worktree", "remove", "--force", str(job.wt), check=False)
-
-
-def rewrite(cfg: Config, stage_spec: StageSpec, task_id: str, why: str) -> bool:
-    """Set a sealed spec and its hold-out aside and hand the ticket to the spec stage again.
-
-    Nothing is deleted (renamed ``*.superseded-rewrite-<time>``); the code queue's line of the old
-    spec is commented out, the spec stage writes a fresh spec (checked before it is sealed) and
-    hands a new line on. Free: no model call here.
-    """
-    queued = {i.task_id: i for i in stages.read_stage_queue(stage_spec.queue)}
-    if task_id not in queued:
-        return False
-    tag = f"superseded-rewrite-{datetime.now(UTC):%Y%m%dT%H%M%S}"
-    for old in (spec_path(cfg, queued[task_id]), gates.holdout_dir(cfg, task_id)):
-        if old.exists():
-            old.rename(old.with_name(f"{old.name}.{tag}"))
-    stage_queues = {s.queue for s in cfg.stages}
-    for path in reconcile.queue_files(cfg):
-        if path in stage_queues:
-            continue
-        lines = path.read_text(encoding="utf-8").splitlines()
-        if any(x.split(" ", 1)[0] == task_id for x in lines):
-            marked = [
-                f"# SUPERSEDED (spec rewrite) {x}" if x.split(" ", 1)[0] == task_id else x
-                for x in lines
-            ]
-            with state.locked(cfg.state_dir / "locks" / f"queue-{path.name}.lock"):
-                path.write_text("\n".join(marked) + "\n", encoding="utf-8")
-    stages.StageState(cfg, stage_spec.name).set(task_id, stages.RELEASED, why)
-    state.ops_log(cfg, task_id, "spec_rewrite", why, tag=tag)
-    return True
