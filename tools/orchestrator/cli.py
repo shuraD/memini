@@ -1263,6 +1263,26 @@ def _cmd_relabel(cfg: config.Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_restore(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Put back the set-aside spec and hidden tests of ``args.tickets`` (B-orchestrator-064)."""
+    if not cfg.stages or not (args.owner_words or args.dry_run):
+        print("restore needs a spec stage and --owner-words (or --dry-run)")
+        return 2
+    items = {i.task_id: i for i in stages.read_stage_queue(cfg.stages[0].queue)}
+    bad = 0
+    for tid in args.tickets:
+        item = items.get(tid)
+        if item is None:
+            print(f"{tid}: not in {cfg.stages[0].queue.name}")
+            bad += 1
+            continue
+        squad = enqueue.part(item.title, enqueue.SQUAD)
+        note = planner.restore(cfg, tid, item.module, squad, args.owner_words, dry=args.dry_run)
+        bad += "restore" not in note
+        print(note)
+    return 1 if bad else 0
+
+
 def _cmd_drift_repair(cfg: config.Config, args: argparse.Namespace) -> int:
     """Repair the drifting specs of ``args.tickets`` once each (one step, run by hand)."""
     if not cfg.stages:
@@ -1465,6 +1485,10 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
                     help="the owner's approval to pass today's step caps")  # fmt: skip
     rl = add("relabel", "write back lost Squad/Order parts; move misrouted code-queue lines")
     rl.add_argument("--dry-run", action="store_true", help="list the changes only")
+    rs = add("restore", "put back the set-aside spec and hidden tests of these tickets")
+    rs.add_argument("tickets", nargs="+")
+    rs.add_argument("--owner-words", default="", help="the owner's words that approve it")
+    rs.add_argument("--dry-run", action="store_true", help="list what would come back only")
     dr = add("drift-repair", "repair the drifting specs of these tickets once (one step)")
     dr.add_argument("tickets", nargs="+")
     dr.add_argument("--owner-words", default="", help="the owner's approval to pass today's caps")
@@ -1655,6 +1679,7 @@ _COMMANDS = {
     "drift-check": _cmd_drift_check,
     "drift-repair": _cmd_drift_repair,
     "relabel": _cmd_relabel,
+    "restore": _cmd_restore,
     "stage-run": _cmd_stage_run,
     "enqueue": _cmd_enqueue,
     "metrics": _cmd_metrics,

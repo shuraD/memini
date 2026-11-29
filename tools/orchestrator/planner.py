@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -330,14 +331,17 @@ def plan(
 
 
 def _supersede(cfg: Config, old: enqueue.Ticket, reason: str, move_id: str) -> None:
-    """Comment out the task's lines, set its spec, hold-out and run aside, release its records.
+    """Comment out the task's lines, release its records; a sealed spec and hold-out are kept.
 
-    Nothing is deleted: the old spec file and hold-out directory are renamed
-    ``*.superseded-<move>``, so the spec stage writes the new ones without overwriting.
+    Gate (owner 2026-11-29, B-orchestrator-064): a re-cut never sets a sealed spec and its
+    hidden tests aside; the spec stage keeps them and hands them on unchanged (``keep_sealed``).
+    Only an unsealed spec (no spec file or no hold-out) is renamed ``*.superseded-<move>``.
     """
     task_id = old.id
     item = stages.StageItem(task_id, old.module, (), (), "")
-    for old_path in (specstage.spec_path(cfg, item), gates.holdout_dir(cfg, task_id)):
+    spec_file = specstage.spec_path(cfg, item)
+    sealed = spec_file.is_file() and gates.has_holdout(cfg, task_id)
+    for old_path in () if sealed else (spec_file, gates.holdout_dir(cfg, task_id)):
         if old_path.exists():
             old_path.rename(old_path.with_name(f"{old_path.name}.superseded-{move_id}"))
     for path in reconcile.queue_files(cfg):
@@ -351,6 +355,8 @@ def _supersede(cfg: Config, old: enqueue.Ticket, reason: str, move_id: str) -> N
             path.write_text("\n".join(marked) + "\n", encoding="utf-8")
     for stage in cfg.stages:  # a stage that already passed the ticket must take the new one
         rec = stages.StageState(cfg, stage.name)
+        if sealed and stage is cfg.stages[0]:
+            continue  # the gate: the sealed spec stays done (keep_sealed below)
         if rec.status(task_id) not in (None, stages.WITHDRAWN):
             rec.set(task_id, stages.RELEASED, reason)
     st = state.State(cfg)
@@ -358,6 +364,52 @@ def _supersede(cfg: Config, old: enqueue.Ticket, reason: str, move_id: str) -> N
         st.update(task_id, "released", reason=reason)
     # the disputed run keeps its worktree and branch: the new ticket's run must find none
     gitops.set_aside(cfg.repo, cfg.worktrees_dir, cfg.branch_prefix, task_id, f"sup-{move_id}")
+    if sealed:
+        keep_sealed(cfg, task_id, old.module, enqueue.part(old.text, enqueue.SQUAD), reason)
+
+
+def keep_sealed(cfg: Config, task_id: str, module: str, squad: str, reason: str) -> bool:
+    """Mark a sealed spec done and hand it to the code queue unchanged; False if not sealed.
+
+    B-orchestrator-064: used by a re-cut (the gate) and by ``restore`` (a set-aside spec put back).
+    """
+    spec_file = specstage.spec_path(cfg, stages.StageItem(task_id, module, (), (), ""))
+    if not (spec_file.is_file() and gates.has_holdout(cfg, task_id)):
+        return False
+    first = cfg.stages[0]
+    stages.StageState(cfg, first.name).set(task_id, stages.DONE, f"sealed spec kept: {reason}")
+    if first.next == config.CODE_STAGE:
+        stages.handoff(cfg, first, shlex.join([task_id, str(spec_file)]), module, squad)
+    return True
+
+
+def restore(
+    cfg: Config, task_id: str, module: str, squad: str, reason: str, *, dry: bool = False
+) -> str:
+    """Put back the newest set-aside spec and hold-out of ``task_id`` (renamed, never copied).
+
+    B-orchestrator-064: re-cuts set 47 sealed specs aside; their old spec and hidden tests are
+    still there as ``*.superseded-<tag>``. Refused when a spec or hold-out exists already.
+    """
+    item = stages.StageItem(task_id, module, (), (), "")
+    spec_file, hold = specstage.spec_path(cfg, item), gates.holdout_dir(cfg, task_id)
+    if spec_file.exists() or hold.exists():
+        return f"{task_id}: a spec or hold-out exists already: nothing restored"
+    pairs = [
+        (s, hold.with_name(f"{hold.name}.{s.name.split('.md.', 1)[1]}"))
+        for s in sorted(spec_file.parent.glob(f"{spec_file.name}.superseded-*"))
+    ]
+    pairs = [p for p in pairs if p[1].is_dir()]
+    if not pairs:
+        return f"{task_id}: no set-aside spec with its hold-out: nothing restored"
+    old_spec, old_hold = max(pairs, key=lambda p: p[0].stat().st_mtime)
+    if dry:
+        return f"{task_id}: would restore {old_spec.name}"
+    old_spec.rename(spec_file)
+    old_hold.rename(hold)
+    keep_sealed(cfg, task_id, module, squad, reason)
+    state.ops_log(cfg, task_id, "restored", reason, spec=old_spec.name, holdout=old_hold.name)
+    return f"{task_id}: restored {old_spec.name}"
 
 
 def _verdict(
