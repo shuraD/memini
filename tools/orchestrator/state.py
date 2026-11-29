@@ -27,6 +27,19 @@ DONE_STATUSES = frozenset({"merged"})
 WITHDRAWN = "withdrawn"  # closed for good: nothing runs, re-runs or counts it as a blocker
 
 
+def code_stamp() -> str:
+    """Return a stamp of the orchestrator's code and settings on disk (B-orchestrator-061).
+
+    A long loop (a batch of moves, a queue run) kept the code it started with, so fixes that
+    landed during it were not live and DevOps restarted the runners by hand. Each loop compares
+    this stamp before it starts the next item and ends when it changed: the supervisor starts a
+    fresh process with the new code. A running task is never cut off.
+    """
+    root = Path(__file__).resolve().parent
+    files = sorted([*root.glob("*.py"), *root.glob("*.toml"), *root.glob("prompts/*.txt")])
+    return ";".join(f"{f.name}:{f.stat().st_mtime_ns}" for f in files)
+
+
 def write_atomic(path: Path, text: str) -> None:
     """Write ``text`` to ``path`` through a temporary file and a rename (B-orchestrator-057).
 

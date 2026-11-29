@@ -239,6 +239,7 @@ def run_queue_parallel(
     seen = {e.task_id for e in entries}
     failed = _blocked(st, entries)  # only the slices that depend on them wait
     running: dict[str, Any] = {}
+    stamp = state.code_stamp()
     while True:
         # an earlier stage may hand new entries over while this loop runs (stage chain)
         entries = state.read_queue(cfg.queue) if cfg.queue.exists() else entries
@@ -262,12 +263,16 @@ def run_queue_parallel(
             and _holdout_ready(cfg, e.task_id)
         ]
         busy = {t: _entry_paths(by_id[t]) for t in running}
-        free = 0 if _paused(cfg) else workers - len(running)
+        stale = state.code_stamp() != stamp  # B-061: new code: no new ticket in this process
+        free = 0 if _paused(cfg) or stale else workers - len(running)
         for task_id in schedule.pick(
             cands, merged=merged, running=busy, free=free, max_wave=cfg.pause.max_wave
         ):
             print(f"{task_id}: started")
             running[task_id] = launch(by_id[task_id])
+        if stale and not running:
+            print("the orchestrator code changed: a fresh process runs the queue")
+            break
         if not running and not _upstream_busy(cfg, wait_upstream, started):
             break
         time.sleep(pause)
@@ -1318,8 +1323,26 @@ def _lift(cfg: config.Config) -> list[str]:
     return pause.lift(cfg, lambda t, r, stage: _release_any(cfg, t, r, stage) == "released")
 
 
+def _resend_dispute(cfg: config.Config, task_id: str) -> str:
+    """Send the task's last dispute to the planner again, counting rounds from now (B-061)."""
+    last = [m for m in moves.for_task(cfg, task_id, "dispute") if m["to"] == "planner"]
+    if not last:
+        return "no dispute to send again"
+    p = {k: v for k, v in (last[-1].get("payload") or {}).items() if k != "validated"}
+    p["rounds_since"] = datetime.now(UTC).isoformat(timespec="seconds")
+    moves.post(cfg, task_id, sender="devops", to="planner", kind="dispute",
+               text=last[-1]["text"], **p)  # fmt: skip
+    return "released"
+
+
 def _release_any(cfg: config.Config, task_id: str, reason: str, stage: str) -> str:
-    """Release a task of ``stage`` (never while it runs); return "released" or why not."""
+    """Release a task of ``stage`` (never while it runs); return "released" or why not.
+
+    A refused re-cut (stage ``dispute``) is released by sending its last dispute to the planner
+    again, with a fresh round count (B-orchestrator-061).
+    """
+    if stage == pause.DISPUTE:
+        return _resend_dispute(cfg, task_id)
     if stage == config.CODE_STAGE:
         return _release_code(cfg, task_id, reason)
     rec = stages.StageState(cfg, stages.stage(cfg, stage).name)

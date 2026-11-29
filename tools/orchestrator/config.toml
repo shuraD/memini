@@ -875,4 +875,11 @@ drift_repair = 5.0
 "engine:down" = 'engine \S+ did not run'
 "rebase:main" = 'does not rebase cleanly'
 "cap:ticket" = 'ticket cap reached'
+# B-orchestrator-061: a re-cut the ready gate refuses waits for the pipeline fix of its cause;
+# a commit with Fixes-Cause: <id> sends the dispute to the planner again by itself
+"ready:cycle" = 'dependencies are not acyclic'
+"ready:input" = 'does not exist on main'
+"ready:squad" = 'is not a role with a coding queue'
+"ready:top-caller" = 'is not <dotted.module>:<function>'
+"ready:deny" = 'deny word'
 "drift:spec" = 'spec drifts from its Version lines'

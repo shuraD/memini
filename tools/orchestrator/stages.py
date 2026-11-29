@@ -221,6 +221,7 @@ def run_stage(
     with stage_active(cfg, name):
         running: dict[str, Any] = {}
         failed: set[str] = set()
+        stamp = state.code_stamp()
         while True:
             items = read_stage_queue(stage(cfg, name).queue)
             for task_id, proc in list(running.items()):
@@ -262,7 +263,9 @@ def run_stage(
                 cands,
                 merged=met,
                 running=dict.fromkeys(running, ()),
-                free=0 if _paused(cfg, name) else workers - len(running),
+                free=0
+                if _paused(cfg, name) or state.code_stamp() != stamp  # B-061: new code
+                else workers - len(running),
                 max_wave=cfg.pause.max_wave,
             ):
                 print(f"{name}/{task_id}: started")

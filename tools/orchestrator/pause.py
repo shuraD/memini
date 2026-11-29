@@ -366,6 +366,18 @@ def clear(cfg: Config, cause: str) -> None:
         _write(cfg, data)
 
 
+DISPUTE = "dispute"  # the waiting stage of a refused re-cut: its release re-sends the dispute
+
+
+def wait_causes(cfg: Config, task_id: str, causes: list[str], stage: str) -> None:
+    """Make ``task_id`` wait for every one of ``causes`` (released when all are cleared)."""
+    with _lock(cfg):
+        data = _read(cfg)
+        data["waiting"][task_id] = {"causes": causes, "stage": stage, "at": _iso(_now())}
+        _write(cfg, data)
+    state.ops_log(cfg, task_id, "waiting", f"waits for {', '.join(causes)}")
+
+
 def wait(cfg: Config, task_id: str, cause: str, stage: str = CODE_STAGE) -> None:
     """Make ``task_id`` wait for ``cause`` (``ticket:<id>``: until that ticket merges)."""
     with _lock(cfg):

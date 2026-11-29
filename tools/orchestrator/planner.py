@@ -491,9 +491,15 @@ def reissue(  # noqa: PLR0911
             return said
         found = said
     reason = "the corrected ticket was refused twice by the ready gate: " + "; ".join(found)
-    # B-orchestrator-060: a refused re-cut was a dead end; it now stops for the owner, visibly
-    state.State(cfg).update(task, "needs_review", reason=reason[:1000])
-    state.inbox_append(cfg, task, "needs the owner", 2, reason[:1500])
+    causes = pause.cause_ids(cfg, reason)
+    if causes:
+        # B-061: a pipeline cause: the ticket waits for its fix, whose Fixes-Cause commit sends
+        # this dispute again by itself (no hand re-send)
+        pause.wait_causes(cfg, task, causes, stage=pause.DISPUTE)
+        state.State(cfg).update(task, pause.WAITING, reason=f"waits for {', '.join(causes)}")
+    else:  # B-060: an unknown refusal stops for the owner, visibly
+        state.State(cfg).update(task, "needs_review", reason=reason[:1000])
+        state.inbox_append(cfg, task, "needs the owner", 2, reason[:1500])
     return "refused by the ready gate: " + "; ".join(found)
 
 

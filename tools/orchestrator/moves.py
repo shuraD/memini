@@ -227,9 +227,13 @@ def serve(
     if mode(cfg, role) == SUPERVISED:
         return 0  # a person handles this role's moves
     done = 0
+    stamp = state.code_stamp()
     while True:
         batch = [m for m in open_for(cfg, role) if m["kind"] in handlers]
         for move in batch:
+            if state.code_stamp() != stamp:  # B-061: a fresh process serves the rest
+                print(f"{role}: the orchestrator code changed: the next moves get a fresh process")
+                return done
             if get(cfg, move["id"])["status"] != "open":
                 continue  # superseded while an earlier move of the batch ran
             result = handlers[move["kind"]](cfg, move)
