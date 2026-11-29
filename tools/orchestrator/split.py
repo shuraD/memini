@@ -1351,6 +1351,34 @@ def approved(cfg: Config, version: str) -> bool:
     return path.is_file() and any(r["details"].get("sha256") == digest(path) for r in rows)
 
 
+def coverage_problems(cfg: Config, version: str, lines: Sequence[Line] | None = None) -> list[str]:
+    """Return the Version lines no ticket of the split serves (B-orchestrator-065).
+
+    The lines a split must serve are the known Version lines not marked done. A split that names
+    none of them belongs to another Version: it is not checked.
+    """
+    lines = read(document(cfg, version))[2] if lines is None else lines
+    known = enqueue.cards(cfg)
+    served = {c for x in lines for c in x.cards}
+    if not served & known.keys():
+        return []
+    return [
+        f"Version line {cid} has no ticket in the split"
+        for cid, card in known.items()
+        if not card.done and cid not in served
+    ]
+
+
+def ticket_row(cfg: Config, task_id: str) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+    """Return ``(card ids, function names)`` of the ticket's approved split row, or None."""
+    for sk, lines in _approved_splits(cfg):
+        line = next((x for x in lines if x.ticket == task_id), None)
+        if line is not None:
+            by_key = {key(r): r for r in skeleton.read(sk)[0]}
+            return line.cards, tuple(by_key[k].name for k in line.functions if k in by_key)
+    return None
+
+
 def approve(cfg: Config, version: str, words: str) -> str:
     """Record the owner's approval with a snapshot and its SHA-256; return the content hash."""
     if not _DATE.search(words):
@@ -1360,10 +1388,13 @@ def approve(cfg: Config, version: str, words: str) -> str:
     if not path.is_file():
         msg = f"no split document {path}: run split --version {version} first"
         raise ValueError(msg)
-    name, sha_skeleton, _ = read(path)
+    name, sha_skeleton, lines = read(path)
     sk = cfg.skeleton.doc(skeletonstage.KIND, version)
     if not sk.is_file() or digest(sk) != sha_skeleton:
         msg = f"the skeleton {sk.name} changed since the split was written: run split again"
+        raise ValueError(msg)
+    if found := coverage_problems(cfg, version, lines):
+        msg = f"the split {path.name} is refused:\n" + "\n".join(found)
         raise ValueError(msg)
     sha = digest(path)
     dest = _keep(cfg, version, path, "approved-", move=False)

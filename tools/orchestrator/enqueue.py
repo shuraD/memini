@@ -29,7 +29,7 @@ from tools.orchestrator.config import Config, squad_queue
 _FIELDS = 5
 _TYPED = "src/memini/infra/graph/schema.py"  # the typed Graph<Group> name classes
 _CARD = re.compile(r"\b([AIQT])(\d{1,3})\b(?:\s+to\s+\1(\d{1,3})\b)?")
-_ROW = re.compile(r"^\|\s*([AIQT]\d+)\s*\|\s*(.+?)\s*\|\s*(?:done|not done)\s*\|", re.MULTILINE)
+_ROW = re.compile(r"^\|\s*([AIQT]\d+)\s*\|\s*(.+?)\s*\|\s*(done|not done)\s*\|", re.MULTILINE)
 _PATH = re.compile(r"(?<![\w/.-])((?:src|tests|config|deploy|tools)/[\w./-]+\.\w+)")
 _ENV = re.compile(r"\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b")
 _TICK = re.compile(r"`([A-Za-z_][\w.]*)(?:\(\))?`")
@@ -69,6 +69,7 @@ class Card:
     id: str
     text: str
     squad: str
+    done: bool = False  # the card file marks the line done: no ticket serves it any more
 
 
 def part(text: str, label: str) -> str:
@@ -117,7 +118,7 @@ def cards(cfg: Config) -> dict[str, Card]:
         end = body.find("\n## ", start + 1) if start >= 0 else -1
         section = body[start : end if end > 0 else len(body)] if start >= 0 else ""
         for m in _ROW.finditer(section):
-            found[m[1]] = Card(m[1], m[2], path.parent.name)
+            found[m[1]] = Card(m[1], m[2], path.parent.name, m[3] == "done")
     return found
 
 
@@ -449,11 +450,29 @@ def problems(
             f"the ticket names card lines but has no {TOP_CALLER}: part "
             "(<dotted.module>:<function>)"
         )
+    out += _split_row_problems(cfg, ticket, known)
     out += inputs_problems(cfg, ticket)
     out += _names_problems(cfg, ticket, needs)
     cycle = _cycle([*earlier, ticket])
     if cycle:
         out.append("dependencies are not acyclic: " + " -> ".join(cycle))
+    return out
+
+
+def _split_row_problems(cfg: Config, ticket: Ticket, known: Mapping[str, Card]) -> list[str]:
+    """Return what a ticket drops of its approved split row (B-orchestrator-065)."""
+    from tools.orchestrator import split  # noqa: PLC0415  (split imports enqueue)
+
+    row = split.ticket_row(cfg, ticket.id)
+    if row is None:
+        return []  # a ticket of no split row (a fix ticket) is not checked
+    cards, functions = row
+    named = card_ids(ticket.text, known)
+    out = []
+    if lost := [c for c in cards if c not in named]:
+        out.append("the ticket drops card lines of its split row: " + ", ".join(lost))
+    if lost := [f for f in functions if f not in ticket.text]:
+        out.append("the ticket drops functions of its split row: " + ", ".join(lost))
     return out
 
 
