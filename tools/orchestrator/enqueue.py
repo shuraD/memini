@@ -411,7 +411,7 @@ def problems(
     """Return every reason the ready gate refuses ``ticket`` (empty: it is ready)."""
     deny = [p for p in cfg.deny_patterns if p != r"\bpytest\b"]
     found = gates.text_problems(ticket.text, deny)
-    top = (part(ticket.text, TOP_CALLER).split() or [""])[0]  # "x:y ->" is x:y (B-060)
+    top = (part(ticket.text, TOP_CALLER).split() or [""])[0].rstrip(".,;")  # "x:y." is x:y
     if top:  # a module path such as x.app is no host: hosts are looked for outside this value
         rest = re.sub(rf"({TOP_CALLER}:\s*){re.escape(top)}", r"\1", ticket.text, count=1)
         found = [p for p in found if not p.startswith(_HOST)]
