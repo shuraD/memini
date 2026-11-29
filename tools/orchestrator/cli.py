@@ -1255,6 +1255,14 @@ def _cmd_resume(cfg: config.Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_relabel(cfg: config.Config, args: argparse.Namespace) -> int:
+    """Write back lost Squad/Order parts from the approved split; move misrouted code lines."""
+    notes = stages.relabel(cfg, dry=args.dry_run)
+    print("\n".join(notes) or "nothing to relabel")
+    print(f"{len(notes)} change(s){' (dry run: nothing written)' if args.dry_run else ''}")
+    return 0
+
+
 def _cmd_drift_repair(cfg: config.Config, args: argparse.Namespace) -> int:
     """Repair the drifting specs of ``args.tickets`` once each (one step, run by hand)."""
     if not cfg.stages:
@@ -1455,6 +1463,8 @@ def parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     dc.add_argument("--merged", action="store_true", help="check the merged tickets instead")
     dc.add_argument("--cap-owner-words", dest="owner_words_cap", default="",
                     help="the owner's approval to pass today's step caps")  # fmt: skip
+    rl = add("relabel", "write back lost Squad/Order parts; move misrouted code-queue lines")
+    rl.add_argument("--dry-run", action="store_true", help="list the changes only")
     dr = add("drift-repair", "repair the drifting specs of these tickets once (one step)")
     dr.add_argument("tickets", nargs="+")
     dr.add_argument("--owner-words", default="", help="the owner's approval to pass today's caps")
@@ -1644,6 +1654,7 @@ _COMMANDS = {
     "wait": _cmd_wait,
     "drift-check": _cmd_drift_check,
     "drift-repair": _cmd_drift_repair,
+    "relabel": _cmd_relabel,
     "stage-run": _cmd_stage_run,
     "enqueue": _cmd_enqueue,
     "metrics": _cmd_metrics,

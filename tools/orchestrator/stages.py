@@ -338,3 +338,68 @@ def is_withdrawn(cfg: Config, task_id: str) -> bool:
     if rec and rec["status"] == WITHDRAWN:
         return True
     return any(StageState(cfg, s.name).status(task_id) == WITHDRAWN for s in cfg.stages)
+
+
+def _append(cfg: Config, queue: Path, raw: str) -> None:
+    with (
+        state.locked(cfg.state_dir / "locks" / f"queue-{queue.name}.lock"),
+        queue.open("a", encoding="utf-8") as fh,
+    ):
+        fh.write(f"{raw}\n")
+
+
+def relabel(cfg: Config, *, dry: bool = False) -> list[str]:  # noqa: PLR0912 — two queue kinds
+    """Write back the ``Squad:`` and ``Order:`` parts a re-cut dropped; move misrouted lines.
+
+    B-orchestrator-062: re-cut tickets lost both parts, so their code-queue line went to the
+    default queue (not their squad's) and no wave limit could place them. The approved split is
+    the source (each line's squad and Order label). Returns one note per change; nothing is
+    deleted (a moved code line is commented out where it was).
+    """
+    from tools.orchestrator import split  # noqa: PLC0415 — split imports this module
+
+    lines = {line.ticket: line for _, ls in split._approved_splits(cfg) for line in ls}
+    notes: list[str] = []
+    queue = stage(cfg, cfg.stages[0].name).queue if cfg.stages else None
+    if queue is not None and queue.exists():
+        out = []
+        for raw in queue.read_text(encoding="utf-8").splitlines():
+            parts = shlex.split(raw) if raw.strip() and not raw.startswith("#") else []
+            line = lines.get(parts[0]) if parts else None
+            if line is None or len(parts) < 5:  # noqa: PLR2004 — id, module, deps, sources, text
+                out.append(raw)
+                continue
+            title = " ".join(parts[4:])
+            add = []
+            if line.squad and not _SQUAD.search(title):
+                add.append(f"Squad: {line.squad}.")
+            if line.label and not re.search(r"(?<![\w-])Order:\s*\d", title):
+                add.append(f"Order: {line.label}.")
+            if add:
+                title = f"{title.rstrip()} {' '.join(add)}"
+                notes.append(f"{parts[0]}: {' '.join(add)}")
+            out.append(shlex.join([*parts[:4], title]))
+        if not dry:
+            with state.locked(cfg.state_dir / "locks" / f"queue-{queue.name}.lock"):
+                queue.write_text("\n".join(out) + "\n", encoding="utf-8")
+    for q in {c.queue for c in cfg.code_queues.values()}:
+        if not q.exists():
+            continue
+        kept = []
+        for raw in q.read_text(encoding="utf-8").splitlines():
+            parts = shlex.split(raw) if raw.strip() and not raw.startswith("#") else []
+            line = lines.get(parts[0]) if parts else None
+            right = code_queue_for(cfg, "", line.squad) if line and line.squad else q
+            if line is None or right == q:
+                kept.append(raw)
+                continue
+            kept.append(f"# MOVED to {right.name} (relabel) {raw}")
+            if not dry:
+                _append(cfg, right, raw)
+            notes.append(f"{parts[0]}: moved from {q.name} to {right.name}")
+        if not dry:
+            with state.locked(cfg.state_dir / "locks" / f"queue-{q.name}.lock"):
+                q.write_text("\n".join(kept) + "\n", encoding="utf-8")
+    if notes and not dry:
+        state.ops_log(cfg, "relabel", "relabel", f"{len(notes)} changes", notes=notes[:50])
+    return notes

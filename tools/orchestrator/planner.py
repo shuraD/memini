@@ -538,6 +538,7 @@ def _reissue(
     except (ValueError, KeyError, IndexError, TypeError) as exc:
         return f"the Planner answer is not a usable fix: {exc}"
     text = enqueue.cite_old_paths(cfg, text)  # B-060: before the first check too
+    text = enqueue.keep_labels(old.text, text)  # B-062: the squad and the split's order stay
     ticket = enqueue.Ticket(task, old.module, old.deps, old.sources, text)
     others = [t for t in enqueue.read_tickets(queue) if t.id != task]
     found = enqueue.problems(cfg, ticket, others)
@@ -684,6 +685,10 @@ def _queue_fix(
         n += 1
     new_id = f"{task}x{n}"
     text = enqueue.cite_old_paths(cfg, text)  # B-060: old files are cited, not inputs
+    if slice_ticket is not None:  # B-062: the fix ticket belongs to the merged ticket's squad
+        squad = (enqueue.part(slice_ticket.text, enqueue.SQUAD).split() or [""])[0]
+        if squad and not enqueue.part(text, enqueue.SQUAD):
+            text = f"{text.rstrip().rstrip('.')}. {enqueue.SQUAD}: {squad.rstrip('.,;')}."
     _, gate = enqueue.enqueue(cfg, task_id=new_id, module=module, text=text)
     if gate and not refused:
         return _queue_fix(
