@@ -15,7 +15,7 @@ nodes:
   Chunk:
     properties: [scope, updated_by, updated_at, id, content, line_start, line_end, embedding]
   Entity:
-    properties: [scope, updated_by, updated_at, id, name, type, summary, canonical_id, references, labels, embedding, embedding_code, status]
+    properties: [scope, updated_by, updated_at, id, name, type, summary, canonical_id, references, labels, embedding, embedding_code, status, actor]
     values:
       status: [active, superseded, deleted]
   Community:

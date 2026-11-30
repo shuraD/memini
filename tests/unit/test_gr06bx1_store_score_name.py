@@ -237,6 +237,7 @@ OLD_REPO_NODES = {
         "embedding",
         "embedding_code",
         "status",
+        "actor",
     ),
     "RelationType": (*BASE, "name"),
 }

@@ -46,6 +46,7 @@ REPO_NODES = {
         "embedding",
         "embedding_code",
         "status",
+        "actor",
     ),
     "Community": (*BASE, "id", "level", "summary", "embedding", "dirty"),
     "RelationType": (*BASE, "name"),
