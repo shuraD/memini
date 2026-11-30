@@ -451,13 +451,8 @@ def problems(
     if squad and squad_queue(cfg, squad) is None:
         out.append(f"{SQUAD}: {squad} is not a role with a coding queue")
     whole = part(ticket.text, TOP_CALLER).strip()  # the whole value, named in the refusal
-    many = (
-        len(
-            gates.TOP_CALLER.pattern
-            and [w for w in whole.replace(",", " ").split() if gates.TOP_CALLER.fullmatch(w)]
-        )
-        > 1
-    )
+    callers = [w for w in whole.replace(",", " ").split() if gates.TOP_CALLER.fullmatch(w)]
+    many = len(callers) > 1
     if top and (not gates.TOP_CALLER.fullmatch(top) or many):  # exactly one top caller
         out.append(f"{TOP_CALLER}: {whole} is not <dotted.module>:<function>")
     elif not top and any(c in known for c in ids):
