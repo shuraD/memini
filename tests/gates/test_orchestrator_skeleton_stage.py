@@ -109,6 +109,8 @@ class Stage:
         self.model_prompts: list[str] = []
         monkeypatch.setattr(skeletonstage, "executor_for", lambda *_: self)
         monkeypatch.setattr(planner, "_ask", self._model)
+        for var in ("NEO4J_URI", "PLAN_NEO4J_URI"):  # the live stores are not asked in a test
+            monkeypatch.delenv(var, raising=False)
 
     def run(self, argv: Sequence[str], *, stdin: str | None = None, **_: object) -> Result:
         """Stand in for the author's agent: write the documents this run may write."""

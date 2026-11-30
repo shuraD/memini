@@ -72,7 +72,8 @@ def ready_ids(
             continue
         if (squad and t.get("squad") != squad) or (max_wave and int(t.get("wave") or 0) > max_wave):
             continue
-        if all(tickets.get(d, {}).get("status") == board.done for d in hard.get(tid, [])):
+        deps = hard.get(tid, []) if role.waits_hard else []  # the test writer ignores them
+        if all(tickets.get(d, {}).get("status") == board.done for d in deps):
             out.append(tid)
     return sorted(out, key=lambda i: schedule.order_key(f"{schedule.ORDER}: {tickets[i]['order']}"))
 
@@ -93,7 +94,7 @@ def claim(driver: Any, board: Board, role: str, ticket: str, by: str) -> bool:
     query = (
         "MATCH (t:Ticket {id: $id}) "
         "WHERE t.status = $takes AND t.claimed_by IS NULL "
-        f"AND NOT {_hard_open(board.done)} "
+        f"{f'AND NOT {_hard_open(board.done)} ' if r.waits_hard else ''}"
         "SET t.status = $to, t.claimed_by = $by, t.claimed_at = $at, t.updated_at = $at, "
         "t.history = coalesce(t.history, []) + [$entry] RETURN t.id AS id"
     )
@@ -176,8 +177,9 @@ def problems(
                     f"{tid} claimed by {t['claimed_by']} as {t['status']} and not updated for "
                     f"{int(idle.total_seconds() // 60)} min"
                 )
-        if t.get("status") == board.owner:
-            out[f"owner:{tid}:{t.get('updated_at')}"] = f"{tid} is {board.owner}"
+        for key, waiting in (("vprnd", board.vprnd), ("owner", board.owner)):
+            if t.get("status") == waiting:
+                out[f"{key}:{tid}:{t.get('updated_at')}"] = f"{tid} is {waiting}"
     for a, b, kind in edges:
         a_status = tickets.get(a, {}).get("status")
         if (

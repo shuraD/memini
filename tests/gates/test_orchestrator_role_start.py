@@ -85,6 +85,7 @@ def test_a_role_outside_the_table_starts_nothing(cfg: config.Config) -> None:
 def test_the_supervisor_serves_moves_and_runs_the_queue_in_fresh_processes(
     cfg: config.Config, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("PLAN_NEO4J_URI", raising=False)  # board runs have their own test
     runs: list[list[str]] = []
 
     def run(argv: list[str], **_kw: Any) -> None:

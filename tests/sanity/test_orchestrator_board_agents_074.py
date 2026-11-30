@@ -37,7 +37,7 @@ def test_the_coder_takes_only_its_squads_needs_code_tickets_with_done_hard_depen
 
 @pytest.mark.parametrize(
     ("status", "to"),
-    [(pipeline.CODED, "needs_review"), (pipeline.DISPUTED, "needs_owner")],
+    [(pipeline.CODED, "needs_review"), (pipeline.DISPUTED, "needs_vprnd")],
 )
 def test_finish_follows_the_code_stage(
     monkeypatch: pytest.MonkeyPatch, status: str, to: str

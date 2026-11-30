@@ -293,6 +293,8 @@ class BoardRole:
     working: str
     then: str
     runner: str = ""  # the role session that runs it ("": every squad role runs it for its squad)
+    waits_hard: bool = True  # False: the role ignores hard dependencies (tests come before code)
+    attempts: int = 1  # agent attempts of one run (the test writer retries with the refusal)
 
 
 @dataclass(frozen=True)
@@ -301,7 +303,12 @@ class Board:
 
     statuses: tuple[str, ...] = ()
     done: str = "done"  # the status a hard dependency must have
-    owner: str = "needs_owner"  # the status that waits for the owner
+    owner: str = (
+        "needs_owner"  # the status that waits for the owner (only vp-rnd moves a ticket here)
+    )
+    vprnd: str = "needs_vprnd"  # every failure or dispute waits here for vp-rnd first
+    retry_tests: str = "needs_tests"  # vp-rnd's decision "retry_tests" moves a ticket here
+    retry_code: str = "needs_code"  # vp-rnd's decision "retry_code" moves a ticket here
     roles: tuple[BoardRole, ...] = ()
     stuck_minutes: int = 30  # a claimed ticket with no update for this long is stuck
     idle_minutes: int = 30  # ready tickets and no claim or finish of the role for this long
@@ -978,11 +985,18 @@ def _board(raw: Mapping[str, Any]) -> Board:
             str(r.get("working", "")),
             str(r["then"]),
             str(r.get("runner", "")),
+            bool(r.get("waits_hard", True)),
+            int(r.get("attempts", 1)),
         )
         for n, r in dict(raw.get("roles", {})).items()
     )
     done, owner = str(raw.get("done", "done")), str(raw.get("owner", "needs_owner"))
-    named = {done, owner} | {x for r in roles for x in (r.takes, r.then, r.working) if x}
+    vprnd = str(raw.get("vprnd", "needs_vprnd"))
+    retry_tests = str(raw.get("retry_tests", "needs_tests"))
+    retry_code = str(raw.get("retry_code", "needs_code"))
+    named = {done, owner, vprnd, retry_tests, retry_code} | {
+        x for r in roles for x in (r.takes, r.then, r.working) if x
+    }
     if missing := sorted(named - set(statuses)):
         msg = f"[board] statuses lack {', '.join(missing)}"
         raise ConfigError(msg)
@@ -990,6 +1004,9 @@ def _board(raw: Mapping[str, Any]) -> Board:
         statuses=statuses,
         done=done,
         owner=owner,
+        vprnd=vprnd,
+        retry_tests=retry_tests,
+        retry_code=retry_code,
         roles=roles,
         stuck_minutes=int(raw.get("stuck_minutes", 30)),
         idle_minutes=int(raw.get("idle_minutes", 30)),

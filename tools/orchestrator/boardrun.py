@@ -7,12 +7,17 @@ has no sealed SPEC.md gets a generated one made from its graph data (:func:`tick
 
 The test writer reuses the spec stage's job (engine call, checkout, "tests fail now" check, lint
 autofix, seal) and changes only what differs: the prompt (``tests_from_criteria``), the input (the
-ticket's functions with their criteria and DoD from the plan graph), one attempt, and a hold-out
-directory that is set aside (never deleted) when it exists.
+ticket's functions with their criteria and DoD from the plan graph), the attempts from config (a
+refusal is the next attempt's feedback) and a hold-out directory that is set aside (never deleted)
+when it exists.
+
+A failure or dispute of any role goes to ``needs_vprnd``; vp-rnd (``vprnd_one``, prompt
+``vprnd_board``) sends it back to the test writer or the coder, to DevOps or to the owner.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,7 +25,19 @@ from typing import Any
 
 import yaml
 
-from tools.orchestrator import board, enqueue, gates, pipeline, plangraph, spec, specstage, stages
+from tools.orchestrator import (
+    agent_inbox,
+    board,
+    engine,
+    enqueue,
+    gates,
+    pipeline,
+    plangraph,
+    planner,
+    spec,
+    specstage,
+    stages,
+)
 from tools.orchestrator.config import CODE_STAGE, Config, StageSpec
 from tools.orchestrator.specstage import _Job, _Stop
 
@@ -54,8 +71,8 @@ class TestsJob(_Job):
         self.sealed: list[str] = []
 
     def attempts(self) -> int:
-        """Return one attempt: at most one per ticket."""
-        return 1  # at most one attempt per ticket
+        """Return the attempts of the test writer role (config); the 2nd gets the refusal."""
+        return self.cfg.board.role("test_writer").attempts
 
     def writable(self) -> list[str]:
         """Return the test paths only (no SPEC.md)."""
@@ -205,12 +222,52 @@ def code_one(cfg: Config, ticket: dict[str, Any], stage: str) -> tuple[bool, str
     return out.status == want, f"{out.status}: {out.reason}"[:1500], dollars
 
 
+VPRND_PROMPT = "vprnd_board"
+DECISIONS = ("retry_tests", "retry_code", "devops", "owner")
+
+
+def _history_text(ticket: dict[str, Any]) -> tuple[str, str]:
+    """Return (the last failure note, the history as lines) of a ticket."""
+    rows = [json.loads(raw) for raw in ticket.get("history") or []]
+    lines = [f"{h['at']} {h['from']} -> {h['to']} by {h['by']}: {h['note']}" for h in rows]
+    failed = [h for h in rows if h["to"] == ticket.get("status")]
+    return (failed[-1]["note"] if failed else "(none)"), "\n".join(lines) or "(none)"
+
+
+def vprnd_one(cfg: Config, ticket: dict[str, Any]) -> tuple[str, str]:
+    """Ask vp-rnd (one engine call, prompt vprnd_board) where a failed ticket goes next.
+
+    Return (the board status to move to, the note); an answer that is no decision goes to the
+    owner with the reason. An engine that did not run raises, so the ticket stays with vp-rnd.
+    """
+    failure, history = _history_text(ticket)
+    prompt = engine.render(
+        cfg, VPRND_PROMPT, ticket=str(ticket["id"]), title=str(ticket.get("name", "")),
+        status=str(ticket.get("status", "")), failure=failure, history=history,
+    )  # fmt: skip
+    answer = planner._ask(cfg, prompt, step="vp-rnd")
+    try:
+        found = json.loads(re.findall(r"\{.*\}", answer, re.DOTALL)[0])
+        decision, note = str(found["decision"]), str(found["note"]).strip()
+        if decision not in DECISIONS:
+            raise ValueError(decision)
+    except (IndexError, KeyError, TypeError, ValueError):
+        return cfg.board.owner, f"vp-rnd gave no usable decision: {answer.strip()[:300]}"
+    b = cfg.board
+    if decision == "devops":
+        agent_inbox.notify(cfg, "devops", f"{ticket['id']}: {note}", sender="vp-rnd")
+        return b.owner, f"DevOps: {note}"
+    return {"retry_tests": b.retry_tests, "retry_code": b.retry_code, "owner": b.owner}[
+        decision
+    ], note
+
+
 def run(
     cfg: Config, driver: Any, role: str, *, max_wave: int = 0, squad: str = "", only: str = ""
 ) -> list[str]:
     """Loop board-ready, board-claim, the agent run and board-finish; return the report lines."""
     stages_of = {"coder": pipeline.CODE_STAGE, "reviewer": pipeline.REVIEW_STAGE}
-    if role != "test_writer" and role not in stages_of:
+    if role not in ("test_writer", "vp_rnd") and role not in stages_of:
         msg = f"board-run: no runner for the role {role!r}"
         raise ValueError(msg)
     r, by = cfg.board.role(role), f"board-run:{role}"
@@ -231,13 +288,25 @@ def run(
         if not board.claim(driver, cfg.board, role, t["id"], by):
             out.append(f"{t['id']}: claim refused (no longer ready)")
             continue
+        if role == "vp_rnd":
+            try:
+                to, note = vprnd_one(cfg, t)
+            except planner.EngineDownError as exc:  # nothing was decided: it waits for vp-rnd
+                to, note = r.takes, f"the engine did not run: {exc}"[:1500]
+            board.finish(driver, cfg.board, t["id"], to, by, note)
+            out.append(f"{t['id']}: {to}: {note}")
+            if to == r.takes:
+                out.append("stopped: the engine did not run (usage limit)")
+                break
+            continue
         if role == "test_writer":
             ok, note, dollars = run_one(cfg, driver, t, by)
         else:
             ok, note, dollars = code_one(cfg, t, stages_of[role])
         total += dollars
-        board.finish(driver, cfg.board, t["id"], r.then if ok else cfg.board.owner, by, note)
-        out.append(f"{t['id']}: {r.then if ok else cfg.board.owner}: {note} (${dollars:.4f})")
+        to = r.then if ok else cfg.board.vprnd  # only vp-rnd moves a ticket to the owner
+        board.finish(driver, cfg.board, t["id"], to, by, note)
+        out.append(f"{t['id']}: {to}: {note} (${dollars:.4f})")
         if not ok and limit.search(note):
             out.append("stopped: the engine did not run (usage limit)")
             break

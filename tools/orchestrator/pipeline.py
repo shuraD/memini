@@ -250,7 +250,8 @@ def _run_locked(cfg: Config, task: Task, sp: spec.Spec, known_ids: Collection[st
         tag = datetime.now(UTC).strftime("rerun%H%M%S")
         moved = gitops.set_aside(cfg.repo, cfg.worktrees_dir, cfg.branch_prefix, task.task_id, tag)
         state.ops_log(cfg, task.task_id, "rerun_on_main", outcome.reason, moved=moved)
-    _dead_end(cfg, task.task_id, outcome.status, outcome.reason)
+    if not task.stage:  # a board run reports to vp-rnd through the board, not to the planner
+        _dead_end(cfg, task.task_id, outcome.status, outcome.reason)
     if role := config.role_for_module(cfg, sp.module):
         agent_inbox.notify(cfg, role, f"{task.task_id}: {outcome.status}: {outcome.reason[:300]}")
     return outcome
@@ -860,6 +861,20 @@ class _Run:
         for argv in gates.fix_argvs(self.cfg, python, files):
             self.host.run(argv, cwd=self.wt, env=self.gate_env, timeout=self.cfg.gate_timeout_s)
 
+    def _post_dispute(self, reason: str) -> None:
+        """Send the coder's dispute to the planner; a board run reports through the board."""
+        if self.stage:  # the board sends it to vp-rnd, never straight to the owner inbox
+            return
+        moves.post(
+            self.cfg,
+            self.task_id,
+            sender=self.cfg.worker or "squad",
+            to="planner",
+            kind="dispute",
+            text=f"the coder disputes the ticket: {reason}",
+            owner_words=self.cfg.standing_reissue_words,
+        )
+
     def _coder(self, base: str, qa_sha: str, files: list[str], sealed: dict[str, str]) -> str:
         """Run the coder attempts; return the commit the audit passed (the one to merge)."""
         cfg = self.cfg
@@ -908,15 +923,7 @@ class _Run:
                 raise _Stop(REJECTED, "; ".join(cheats))
             reason = engine.dispute(res.stdout)
             if reason:
-                moves.post(
-                    cfg,
-                    self.task_id,
-                    sender=cfg.worker or "squad",
-                    to="planner",
-                    kind="dispute",
-                    text=f"the coder disputes the ticket: {reason}",
-                    owner_words=cfg.standing_reissue_words,
-                )
+                self._post_dispute(reason)
                 raise _Stop(DISPUTED, f"the coder disputes the tests: {reason}")
             if snap == qa_sha:
                 failures = ["no change was made"]

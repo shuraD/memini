@@ -849,9 +849,12 @@ only_squad = "dev1"
 # every hard dependency is done). Only the board-* commands write a status. A role with no
 # `working` status keeps the input status while claimed (claimed_by marks it).
 [board]
-statuses = ["needs_tests", "testing", "needs_code", "coding", "needs_review", "done", "needs_owner"]
+statuses = ["needs_tests", "testing", "needs_code", "coding", "needs_review", "done", "needs_vprnd", "deciding", "needs_owner"]
 done = "done"
-owner = "needs_owner"
+owner = "needs_owner"       # only vp-rnd moves a ticket here (T2: owner only)
+vprnd = "needs_vprnd"       # every failure or dispute of an agent waits here first
+retry_tests = "needs_tests" # vp-rnd's decision "retry_tests"
+retry_code = "needs_code"   # vp-rnd's decision "retry_code"
 stuck_minutes = 30  # a claimed ticket with no update for this long is reported by board-watch
 idle_minutes = 30   # ready tickets and no claim or finish of their role for this long: idle
 
@@ -860,6 +863,8 @@ takes = "needs_tests"
 working = "testing"
 then = "needs_code"
 runner = "qa"
+waits_hard = false  # tests are written before code: hard dependencies do not block them
+attempts = 2        # the 2nd attempt gets the refusal of the 1st as feedback; then vp-rnd
 
 [board.roles.coder]
 takes = "needs_code"
@@ -870,6 +875,12 @@ then = "needs_review"
 takes = "needs_review"
 then = "done"
 runner = "devops"
+
+[board.roles.vp_rnd]
+takes = "needs_vprnd"
+working = "deciding"
+then = "needs_owner"  # not used: the decision (retry_tests, retry_code, devops, owner) moves it
+runner = "vp-rnd"
 
 [pause.step_day_usd]
 # dollars a day per move step (planner._ask); over it the step stops until the next day and its
