@@ -40,8 +40,9 @@ DELETE = f"| {OTHER_FILE} | delete | `def delete(node: str) -> None:` | A2 | {TO
 SCAN = f"| {SCAN_FILE} | scan | `def scan() -> int:` | A3 | {OTHER_TOP} | another flow |"
 VERSIONS = (
     "# Versions\n\n## baseline\n"
+    "| Line | Capability | Squad | Status | Task | Sent |\n|---|---|---|---|---|---|\n"
     "| A1 | The store writes a node. | dev4 | open | - | - |\n"
-    "| A2 | The store deletes a node. | dev4 | open | - | - |\n"
+    "| A2 | The store deletes a node. | dev4 | done | - | - |\n"
     "| A3 | Another area's line. | dev2 | open | - | - |\n"
 )
 

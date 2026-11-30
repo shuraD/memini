@@ -94,6 +94,7 @@ def _cfg(env: dict[str, Any], **extra: Any) -> config.Config:
         "engines": {"fake": {"author": "Claude", "stdin": True, **fake}},
         "env_allow": ["PATH", "HOME", "TMPDIR", "FAKE_LOG", "FAKE_PLAN"],
         "executor": "local",
+        "pause": {"max_wave": 0, "only_squad": ""},  # the owner's debug limits are not under test
     }
     over.update(extra)
     return config.load_config(env["repo"], overrides=over, env={})

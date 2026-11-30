@@ -134,6 +134,7 @@ def test_versions_ignores_rows_before_any_section_and_other_headings(cfg: config
 
 def test_versions_of_a_missing_file_raises_oserror(cfg: config.Config) -> None:
     """Rule: the caller decides what an unreadable file means; the function does not hide it."""
+    cfg.version_file.unlink(missing_ok=True)  # the shared cfg fixture writes a Version (B-069)
     with pytest.raises(OSError):
         docfix.versions(cfg)
 

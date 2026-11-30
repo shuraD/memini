@@ -706,7 +706,15 @@ def test_the_verifier_prompt_no_longer_asks_the_model_to_judge_reachability() ->
     assert "A function nothing calls does not meet a line" not in text
     assert "the code is reachable from the entry point" not in text
     rendered = engine.render(
-        cfg, "verifier", task_id="T", cards="C", diff="D", tests="X", scope="S", reachability="R"
+        cfg,
+        "verifier",
+        task_id="T",
+        cards="C",
+        diff="D",
+        tests="X",
+        scope="S",
+        reachability="R",
+        graph_functions="G",  # the plan graph's function data (plan graph step 3)
     )
     assert "$" not in rendered
 

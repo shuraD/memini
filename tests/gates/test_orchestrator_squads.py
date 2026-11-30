@@ -23,6 +23,7 @@ def _cfg(tmp_path: Path, **over: Any) -> config.Config:
         "executor": "docker",
         "holdout_dir": str(tmp_path / "holdout"),
         "holdout_required": False,
+        "pause": {"max_wave": 0, "only_squad": ""},  # the owner's debug limits are not under test
         "queue": str(tmp_path / "queue.txt"),
         "stages": [{"name": "spec", "queue": str(tmp_path / "queue-spec.txt"), "next": "code"}],
         "code_queues": {
