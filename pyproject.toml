@@ -24,6 +24,10 @@ dev = [
   "types-PyYAML",
 ]
 
+[project.scripts]
+memini = "memini.cli:main"
+memini-mcp = "memini.mcp_server:main"
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
