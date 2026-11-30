@@ -601,7 +601,9 @@ def _fetch(ticket_id: str) -> list[dict[str, Any]]:
                 dict(x)
                 for x in s.run(
                     f"MATCH (:{FUNCTION} {{id: $f}})-[r:{CALLS}]->(g:{FUNCTION}) "
-                    "RETURN g.id AS id, g.signature AS signature ORDER BY coalesce(r.pos, 0)",
+                    f"OPTIONAL MATCH (g)-[:{IMPLEMENTED_BY}]->(o:{TICKET}) "
+                    "RETURN g.id AS id, g.signature AS signature, o.id AS ticket "
+                    "ORDER BY coalesce(r.pos, 0)",
                     f=f["id"],
                 )
             ]
@@ -614,7 +616,15 @@ def ticket_functions_text(ticket_id: str) -> str:
     """Return the plan graph's data of every Function the Ticket implements, as plain text."""
     blocks = []
     for f in _fetch(ticket_id):
-        calls = "; ".join(f"{c['id']} {c['signature']}" for c in f["calls"])
+        calls = "; ".join(  # a callee another ticket builds is faked, never tested (B-075)
+            f"{c['id']} {c['signature']}"
+            + (
+                f" [built by {c['ticket']}: fake it through this signature; never test it]"
+                if c.get("ticket") and c["ticket"] != ticket_id
+                else ""
+            )
+            for c in f["calls"]
+        )
         blocks.append(
             "\n".join(
                 (

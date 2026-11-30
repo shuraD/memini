@@ -155,3 +155,20 @@ def test_ticket_functions_text_renders_the_fields_and_the_coder_prompt_uses_it(
     cfg = config.load_config(ROOT, env={})
     prompt = engine.render(cfg, "coder", graph_functions=plangraph.prompt_section("t-01"))
     assert "Function X1" in prompt
+
+
+def test_a_callee_built_by_another_ticket_is_marked_to_fake(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B-orchestrator-075: a callee another ticket builds is marked to be faked, never tested."""
+    keys = ("description", "type", "libraries", "reads", "writes", "top_callers", "criteria", "dod")
+    fn = dict.fromkeys(keys, "") | {"id": "E2", "name": "embed_texts", "file": "f.py"}
+    fn["signature"] = "def embed_texts() -> None"
+    other = {"id": "G7", "signature": "def classify_error(e) -> str", "ticket": "baseline-01-05"}
+    own = {"id": "G3", "signature": "def cache_lookup(k) -> str", "ticket": "baseline-01-04"}
+    monkeypatch.setattr(
+        plangraph, "_fetch", lambda _t: [{**fn, "cards": [], "calls": [other, own]}]
+    )
+    text = plangraph.ticket_functions_text("baseline-01-04")
+    assert "classify_error(e) -> str [built by baseline-01-05: fake it" in text
+    assert "cache_lookup(k) -> str [built by" not in text
